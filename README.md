@@ -56,7 +56,7 @@ Opening a PR (`Enter` in the PRs pane) checks it out into its **own git
 worktree** under `~/.cache/gh-review-ui/worktrees/<owner>__<repo>/pr-<n>` instead
 of switching your main checkout's branch — so you (or agents) can keep working on
 another branch while you review. The `e` editor shortcut opens the worktree copy
-of the file, and worktrees are reused/refreshed on subsequent opens and on `r`.
+of the file, and worktrees are reused/refreshed on subsequent opens and on `R`.
 
 ## Keys
 
@@ -65,10 +65,10 @@ Global:
 - `1`…`5` — focus a pane directly (`1` PRs, `2` Commits, `3` Files, `4` Pending edits, `5` Pending comments)
 - `q` — quit
 - `g` — open the PR on GitHub: the selected PR in the PRs pane, the open PR elsewhere
-- `r` — refresh PR list + active PR (also reloads details when on the PRs pane)
+- `R` — refresh PR list + active PR (also reloads details when on the PRs pane)
 - `D` — deep review: launch Claude in the PR worktree. It explains the PR context, then
   reviews the whole branch for bugs and implementation quality.
-- `t` — open a terminal in the PR worktree, as a tab beside the TUI
+- `w` — open a terminal in the PR worktree, as a tab beside the TUI
 - `Shift+J` / `Shift+K` — in the Files and Pending edits panes, move to the next /
   previous row of the tree, file or folder. In the PRs pane, scroll the PR summary one line. Elsewhere,
   scroll the diff one line.
@@ -133,7 +133,7 @@ Files pane:
 - `c` — start the comment line picker on the selected block (see below)
 - `a` — ask Claude about the selected stop
 - `e` — open the file in the editor at the selected block's line
-- `w` — hide / show the changes that only touch whitespace
+- `W` — hide / show the changes that only touch whitespace
 - on a **pending comment** of yours:
   - `Enter` / `e` — edit it (the same editor the Pending pane opens)
   - `d` — discard it, from the draft review on GitHub too
@@ -221,14 +221,14 @@ light set:
 - else it reads `COLORFGBG` (`fg;bg`), which some terminals export;
 - else it takes the dark set.
 
-`w` hides the changes that only touch whitespace, like GitHub's "Hide
+`W` hides the changes that only touch whitespace, like GitHub's "Hide
 whitespace". Git diffs the selected commits again with `-w`, so a re-indented
 block reads as the lines that really changed. A file whose whole change is
 whitespace stays in the tree with an empty diff. The local diff of the Pending
 edits pane always keeps its whitespace, because its hunks are staged and
 reverted as they are.
 
-The app remembers the `s` and `w` modes across sessions, in
+The app remembers the `s` and `W` modes across sessions, in
 `~/.cache/gh-review-ui/view.json`.
 
 `s` draws the diff side by side: the old side on the left, the new side on the

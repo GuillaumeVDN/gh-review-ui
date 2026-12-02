@@ -285,10 +285,10 @@ fn handle_key(st: &mut State, tx: &mpsc::Sender<Job>, k: KeyEvent, area: Rect) {
         },
         KeyCode::Tab => st.focus = st.focus.next(),
         KeyCode::BackTab => st.focus = st.focus.prev(),
-        KeyCode::Char('r') => refresh(st, tx),
+        KeyCode::Char('R') => refresh(st, tx),
         KeyCode::Char('g') => open_pr_browser(st),
         KeyCode::Char('D') => controller::deep_review(st),
-        KeyCode::Char('t') => controller::open_terminal(st),
+        KeyCode::Char('w') => controller::open_terminal(st),
         _ => handle_pane_key(st, tx, k, area),
     }
 }
@@ -410,7 +410,7 @@ fn handle_pane_key(st: &mut State, tx: &mpsc::Sender<Job>, k: KeyEvent, area: Re
             KeyCode::Char('c') if selected_is_file(st) => controller::enter_comment_mode(st),
             KeyCode::Char('a') if selected_is_file(st) => controller::begin_ask(st),
             KeyCode::Char('s') => controller::toggle_side_by_side(st),
-            KeyCode::Char('w') => controller::toggle_whitespace(st, tx),
+            KeyCode::Char('W') => controller::toggle_whitespace(st, tx),
             _ => {}
         },
         Focus::Edits => match k.code {
@@ -435,7 +435,7 @@ fn handle_pane_key(st: &mut State, tx: &mpsc::Sender<Job>, k: KeyEvent, area: Re
             KeyCode::Enter => controller::fold_edit_dir(st),
             KeyCode::Char(' ') => controller::toggle_stage(st, tx),
             KeyCode::Char('c') => controller::begin_commit_edits(st, CommitKind::New),
-            KeyCode::Char('w') => controller::begin_commit_edits(st, CommitKind::NoVerify),
+            KeyCode::Char('W') => controller::begin_commit_edits(st, CommitKind::NoVerify),
             KeyCode::Char('A') => controller::begin_commit_edits(st, CommitKind::Amend),
             KeyCode::Char('P') => controller::push_edits(st, tx),
             KeyCode::Char('d') => controller::begin_discard_hunk(st),
