@@ -289,6 +289,7 @@ fn handle_key(st: &mut State, tx: &mpsc::Sender<Job>, k: KeyEvent, area: Rect) {
         KeyCode::Char('g') => open_pr_browser(st),
         KeyCode::Char('D') => controller::deep_review(st),
         KeyCode::Char('w') => controller::open_terminal(st),
+        KeyCode::Char('L') => controller::test_locally(st),
         _ => handle_pane_key(st, tx, k, area),
     }
 }

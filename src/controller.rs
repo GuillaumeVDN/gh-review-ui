@@ -604,6 +604,56 @@ pub fn deep_review(st: &mut State) {
     }
 }
 
+const TEST_LOCALLY: &str = "\
+Je veux tester la PR GitHub #{num} ({title}) à la main, en local. Travaille depuis son worktree \
+`{cwd}`. Fais toutes les étapes sans t'arrêter à mi-chemin.
+1. Lis la PR avec `gh pr view {num}` et son diff avec `gh pr diff {num}`. Déduis-en le cas \
+d'usage à tester : ce qui change pour l'utilisateur, et sur quelle page.
+2. Lance la stack du worktree avec `./dd.py up --stack <stack>`, en arrière-plan, si elle ne tourne \
+pas déjà. Choisis la plus petite stack qui sert le cas d'usage : `ui` pour une page, `ui-pdf` pour \
+un PDF, `full` quand il faut les workers Celery. Le skill `local-development` décrit l'outillage. \
+Attends que le backend et le frontend répondent.
+3. Nettoie la base de ce worktree : supprime les données qu'un test précédent de ce cas d'usage a \
+laissées. Ne touche à aucune autre base, et jamais à staging ou à la prod.
+4. Crée dans cette base des données de test pertinentes pour le cas d'usage : le cas nominal, puis \
+les cas limites que le diff traite. Rattache-les à une entreprise où un manager non staff peut se \
+connecter.
+5. Lis le port du gateway, `DD_GATEWAY_PORT`, dans `.dd/instances/<nom>/instance.env`. Ouvre la \
+page du cas d'usage dans mon navigateur avec `xdg-open http://localhost:<port>/app/<chemin>`.
+Termine avec l'URL, le compte avec lequel me connecter, les données créées, et les étapes à suivre \
+pour tester.
+";
+
+/// Hand Claude the open PR to serve locally, seeded for its use case, and
+/// opened on its page: in the manager's chat when a card is open on this
+/// checkout, else in a new terminal.
+pub fn test_locally(st: &mut State) {
+    let Some(pr) = st.active_pr.as_ref() else {
+        st.status = "No PR open.".into();
+        return;
+    };
+    let cwd = if st.active_worktree.is_empty() { st.repo_root.clone() } else { st.active_worktree.clone() };
+    let prompt = TEST_LOCALLY
+        .replace("{num}", &pr.number.to_string())
+        .replace("{title}", &pr.title)
+        .replace("{cwd}", &cwd);
+    match editor::send_to_manager(st, &prompt, "test-locally-latest.txt") {
+        Ok(true) => {
+            st.status = "Sent the local test to the manager's chat.".into();
+            return;
+        }
+        Ok(false) => {}
+        Err(e) => {
+            st.status = format!("Failed to send to the manager: {e}");
+            return;
+        }
+    }
+    match editor::ask_claude(st, &prompt, &cwd) {
+        Ok(()) => st.status = "Launched a local test in a new terminal…".into(),
+        Err(e) => st.status = format!("Failed to launch Claude: {e}"),
+    }
+}
+
 pub fn open_terminal(st: &mut State) {
     if st.active_pr.is_none() {
         st.status = "No PR open.".into();
