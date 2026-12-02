@@ -68,6 +68,7 @@ Global:
 - `r` — refresh PR list + active PR (also reloads details when on the PRs pane)
 - `D` — deep review: launch Claude in the PR worktree. It explains the PR context, then
   reviews the whole branch for bugs and implementation quality.
+- `t` — open a terminal in the PR worktree, as a tab beside the TUI
 - `Shift+J` / `Shift+K` — in the Files and Pending edits panes, move to the next /
   previous row of the tree, file or folder. In the PRs pane, scroll the PR summary one line. Elsewhere,
   scroll the diff one line.

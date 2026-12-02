@@ -52,6 +52,23 @@ pub fn ask_claude(st: &mut State, prompt: &str, cwd: &str) -> Result<(), String>
         .map_err(|e| e.to_string())
 }
 
+/// Launch a new Ghostty window with an interactive shell in `cwd`, as a tab
+/// beside the TUI.
+pub fn open_terminal(st: &mut State, cwd: &str) -> Result<(), String> {
+    if !in_group() {
+        hypr_toggle_group();
+        st.entered_group = true;
+    }
+    Command::new("ghostty")
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 /// Open a PR in the default web browser (fire-and-forget).
 pub fn open_pr_in_browser(owner: &str, name: &str, number: i64) {
     let repo = format!("{owner}/{name}");

@@ -604,6 +604,18 @@ pub fn deep_review(st: &mut State) {
     }
 }
 
+pub fn open_terminal(st: &mut State) {
+    if st.active_pr.is_none() {
+        st.status = "No PR open.".into();
+        return;
+    }
+    let cwd = if st.active_worktree.is_empty() { st.repo_root.clone() } else { st.active_worktree.clone() };
+    match editor::open_terminal(st, &cwd) {
+        Ok(()) => st.status = format!("Opened a terminal in {cwd}"),
+        Err(e) => st.status = format!("Failed to open a terminal: {e}"),
+    }
+}
+
 // ---- comment line picker ----
 
 /// From the picker, confirm on the current line: edit the comment anchored on
