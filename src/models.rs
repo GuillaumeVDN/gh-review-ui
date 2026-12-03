@@ -20,6 +20,8 @@ pub enum Category {
     CheckedOut,
     Review,
     Mine,
+    /// Opened by number: none of the searches lists it.
+    Other,
 }
 
 #[derive(Clone, Debug)]
@@ -233,6 +235,8 @@ pub enum Overlay {
     Hooks { title: String, lines: Vec<String>, failed: bool, scroll: usize },
     /// Free-text question to launch a Claude session about the selected hunk.
     Ask { ta: TextArea },
+    /// The number (or URL) of a PR to open, for one the list does not show.
+    PrNumber { ta: TextArea },
     /// A yes/no confirmation before a destructive action.
     Confirm { prompt: String, kind: ConfirmKind },
     /// The PR's archived comments, newest batch first; Enter puts a batch
@@ -334,6 +338,8 @@ pub struct State {
     pub viewer: String,
 
     pub prs: Vec<Pr>,
+    /// PRs opened by number, kept in the list across refreshes.
+    pub extra_prs: Vec<Pr>,
     pub pr_idx: usize,
     pub pr_offset: usize,
     pub active_pr: Option<Pr>,

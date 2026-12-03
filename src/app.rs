@@ -14,7 +14,7 @@ use ratatui::crossterm::event::{
 use ratatui::crossterm::execute;
 use ratatui::layout::Rect;
 
-use crate::models::{Category, CodePane, CodeSelect, CommitKind, Focus, Overlay, State, TextSelect, TreeRow, SUBMIT_CHOICES};
+use crate::models::{CodePane, CodeSelect, CommitKind, Focus, Overlay, State, TextSelect, TreeRow, SUBMIT_CHOICES};
 use crate::navigation as nav;
 use crate::textbuffer::{self, TextArea};
 use crate::worker::{Job, Msg};
@@ -197,20 +197,6 @@ fn poll_worktree_editors(st: &mut State) {
     }
 }
 
-/// Close the per-worktree Neovim windows we launched and leave the group (the
-/// TUI is still focused here). Used when switching PRs so dead editors don't
-/// pile up in the group.
-fn close_worktree_editors(st: &mut State) {
-    if st.entered_group {
-        editor::ungroup_active();
-        st.entered_group = false;
-    }
-    for sock in st.worktree_editors.keys() {
-        editor::close_worktree_editor(sock);
-    }
-    st.worktree_editors.clear();
-}
-
 /// On exit: close the Neovim windows we launched, and (on a clean quit, while the
 /// TUI window is still focused) leave the Hyprland group.
 fn cleanup_editors(st: &mut State, graceful: bool) {
@@ -243,7 +229,8 @@ fn overlay_ta(st: &mut State) -> Option<&mut TextArea> {
         | Overlay::Edit { ta, .. }
         | Overlay::Review { ta, .. }
         | Overlay::CommitMsg { ta, .. }
-        | Overlay::Ask { ta } => Some(ta),
+        | Overlay::Ask { ta }
+        | Overlay::PrNumber { ta } => Some(ta),
         Overlay::None | Overlay::Confirm { .. } | Overlay::Hooks { .. } | Overlay::Archive { .. } => None,
     }
 }
@@ -335,16 +322,11 @@ fn handle_pane_key(st: &mut State, tx: &mpsc::Sender<Job>, k: KeyEvent, area: Re
             KeyCode::Enter => {
                 if !st.prs.is_empty() && !st.busy.contains("worktree") && !st.busy.contains("active") {
                     let pr = st.prs[st.pr_idx].clone();
-                    // Switching PRs closes any worktree editor left in the group.
-                    close_worktree_editors(st);
-                    if pr.category == Category::CheckedOut {
-                        controller::begin_open_local_pr(st, tx, pr);
-                    } else {
-                        controller::begin_open_pr(st, tx, pr);
-                    }
+                    controller::switch_to_pr(st, tx, pr);
                 }
             }
             KeyCode::Char('C') => checkout_local(st, tx),
+            KeyCode::Char('o') => st.overlay = Overlay::PrNumber { ta: TextArea::new("") },
             _ => {}
         },
         Focus::Commits => match k.code {
@@ -578,6 +560,7 @@ fn handle_overlay_key(st: &mut State, tx: &mpsc::Sender<Job>, k: KeyEvent) {
                     Overlay::Edit { .. } => controller::confirm_edit(st, tx),
                     Overlay::CommitMsg { .. } => controller::confirm_commit_edits(st, tx),
                     Overlay::Ask { .. } => controller::confirm_ask(st),
+                    Overlay::PrNumber { .. } => controller::confirm_pr_number(st, tx),
                     Overlay::Review { .. } => {
                         if let Overlay::Review { editing, .. } = &mut st.overlay {
                             *editing = false;

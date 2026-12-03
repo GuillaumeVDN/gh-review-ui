@@ -16,6 +16,7 @@ type Info = HashMap<String, Vec<LineInfo>>;
 
 pub enum Job {
     LoadPrs { repo_root: String },
+    LoadPr(i64),
     /// `wt` is the checkout under review: the worktree the PR was opened in.
     LoadActive { wt: String, owner: String, name: String, login: String, number: Option<i64>, local: bool, ignore_ws: bool },
     LoadCommitDiff { wt: String, first: String, last: String, ignore_ws: bool },
@@ -64,6 +65,7 @@ pub enum Job {
 
 pub enum Msg {
     Prs(Vec<Pr>),
+    ExtraPr(Pr),
     Active {
         number: Option<i64>,
         pr_id: String,
@@ -106,6 +108,7 @@ pub enum Msg {
 pub fn job_tag(job: &Job) -> &'static str {
     match job {
         Job::LoadPrs { .. } => "prs",
+        Job::LoadPr(_) => "pr",
         Job::LoadActive { .. } => "active",
         Job::LoadCommitDiff { .. } => "commitdiff",
         Job::LoadBlobs { .. } => "blobs",
@@ -127,6 +130,7 @@ pub fn job_tag(job: &Job) -> &'static str {
 fn run(job: &Job, tx: &Sender<Msg>) -> anyhow::Result<Msg> {
     Ok(match job {
         Job::LoadPrs { repo_root } => Msg::Prs(api::load_prs(repo_root)?),
+        Job::LoadPr(number) => Msg::ExtraPr(api::load_pr(*number)?),
         Job::LoadActive { wt, owner, name, login, number, local, ignore_ws } => match number {
             None => Msg::Active {
                 number: None,

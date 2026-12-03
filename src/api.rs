@@ -71,6 +71,35 @@ fn detect_checked_out_pr(repo_root: &str) -> Option<Pr> {
     })
 }
 
+const PR_FIELDS: &str = "number,title,headRefName,author,id,createdAt,updatedAt";
+
+fn pr_from_json(p: &Value, category: Category) -> Pr {
+    Pr {
+        number: p["number"].as_i64().unwrap_or(0),
+        title: p["title"].as_str().unwrap_or("").to_string(),
+        head: p["headRefName"].as_str().unwrap_or("").to_string(),
+        author: p["author"]["login"].as_str().unwrap_or("?").to_string(),
+        node_id: p["id"].as_str().unwrap_or("").to_string(),
+        category,
+        created_at: p["createdAt"].as_str().unwrap_or("").to_string(),
+        updated_at: p["updatedAt"].as_str().unwrap_or("").to_string(),
+    }
+}
+
+pub fn load_pr(number: i64) -> Result<Pr> {
+    let data = gh_json(&["pr", "view", &number.to_string(), "--json", PR_FIELDS])?;
+    Ok(pr_from_json(&data, Category::Other))
+}
+
+/// The PR number in `input`: a bare number, `#123`, or a PR URL.
+pub fn parse_pr_number(input: &str) -> Option<i64> {
+    let s = input.trim();
+    let s = s.find("/pull/").map_or(s, |i| &s[i + "/pull/".len()..]);
+    let s = s.trim_start_matches('#');
+    let digits: String = s.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok().filter(|n| *n > 0)
+}
+
 pub fn load_prs(repo_root: &str) -> Result<Vec<Pr>> {
     let searches = [
         ("is:open author:@me", Category::Mine),
@@ -121,12 +150,13 @@ pub fn load_prs(repo_root: &str) -> Result<Vec<Pr>> {
         Category::CheckedOut => 0,
         Category::Review => 1,
         Category::Mine => 2,
+        Category::Other => 3,
     };
     prs.sort_by(|a, b| {
         rank(a).cmp(&rank(b)).then_with(|| match a.category {
             Category::Review => a.created_at.cmp(&b.created_at),
             Category::Mine => b.updated_at.cmp(&a.updated_at),
-            Category::CheckedOut => std::cmp::Ordering::Equal,
+            Category::CheckedOut | Category::Other => std::cmp::Ordering::Equal,
         })
     });
     Ok(prs)
@@ -1473,6 +1503,17 @@ pub fn save_view_modes((side_by_side, ignore_whitespace): (bool, bool)) {
 mod tests {
     use super::*;
     use crate::models::PendingComment;
+
+    #[test]
+    fn parse_pr_number_reads_numbers_and_urls() {
+        assert_eq!(parse_pr_number(" 123 "), Some(123));
+        assert_eq!(parse_pr_number("#123"), Some(123));
+        assert_eq!(parse_pr_number("https://github.com/o/r/pull/123"), Some(123));
+        assert_eq!(parse_pr_number("https://github.com/o/r/pull/123/files?w=1"), Some(123));
+        assert_eq!(parse_pr_number("https://github.com/o/r/pull/123#issuecomment-9"), Some(123));
+        assert_eq!(parse_pr_number("abc"), None);
+        assert_eq!(parse_pr_number("0"), None);
+    }
 
     fn diff_of(entries: &[(&str, &str)]) -> Diff {
         entries.iter().map(|(p, d)| (p.to_string(), d.lines().map(String::from).collect())).collect()

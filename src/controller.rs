@@ -113,6 +113,66 @@ pub fn begin_open_local_pr(st: &mut State, tx: &Sender<Job>, pr: Pr) {
     submit(st, tx, Job::LoadActive { wt, owner, name, login, number: Some(pr.number), local: true, ignore_ws });
 }
 
+pub fn confirm_pr_number(st: &mut State, tx: &Sender<Job>) {
+    let Overlay::PrNumber { ta } = &st.overlay else { return };
+    let Some(number) = api::parse_pr_number(&ta.text()) else {
+        st.status = "Not a PR number.".into();
+        return;
+    };
+    st.overlay = Overlay::None;
+    st.focus = Focus::Prs;
+    if let Some(pr) = st.prs.iter().find(|p| p.number == number).cloned() {
+        show_extra_pr(st, tx, pr);
+        return;
+    }
+    st.status = format!("Loading #{number}…");
+    submit(st, tx, Job::LoadPr(number));
+}
+
+/// Select `pr` in the list, adding it when no search lists it, and open it.
+fn show_extra_pr(st: &mut State, tx: &Sender<Job>, pr: Pr) {
+    let idx = match st.prs.iter().position(|p| p.number == pr.number) {
+        Some(i) => i,
+        None => {
+            st.extra_prs.retain(|p| p.number != pr.number);
+            st.extra_prs.push(pr.clone());
+            st.prs.push(pr.clone());
+            st.prs.len() - 1
+        }
+    };
+    st.pr_idx = idx;
+    if st.busy.contains("worktree") || st.busy.contains("active") {
+        st.status = format!("#{} selected; another PR is still opening.", pr.number);
+        return;
+    }
+    let pr = st.prs[idx].clone();
+    switch_to_pr(st, tx, pr);
+}
+
+pub fn switch_to_pr(st: &mut State, tx: &Sender<Job>, pr: Pr) {
+    // Switching PRs closes any worktree editor left in the group.
+    close_worktree_editors(st);
+    if pr.category == Category::CheckedOut {
+        begin_open_local_pr(st, tx, pr);
+    } else {
+        begin_open_pr(st, tx, pr);
+    }
+}
+
+/// Close the per-worktree Neovim windows we launched and leave the group (the
+/// TUI is still focused here). Used when switching PRs so dead editors don't
+/// pile up in the group.
+fn close_worktree_editors(st: &mut State) {
+    if st.entered_group {
+        editor::ungroup_active();
+        st.entered_group = false;
+    }
+    for sock in st.worktree_editors.keys() {
+        editor::close_worktree_editor(sock);
+    }
+    st.worktree_editors.clear();
+}
+
 pub fn maybe_load_details(st: &mut State, tx: &Sender<Job>) {
     if st.prs.is_empty() || st.busy.contains("details") {
         return;
@@ -160,7 +220,12 @@ pub fn apply_commit_selection(st: &mut State, tx: &Sender<Job>) {
 
 pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
     match msg {
-        Msg::Prs(prs) => {
+        Msg::Prs(mut prs) => {
+            for extra in &st.extra_prs {
+                if !prs.iter().any(|p| p.number == extra.number) {
+                    prs.push(extra.clone());
+                }
+            }
             st.prs = prs;
             st.busy.remove("prs");
             if st.pr_idx >= st.prs.len() {
@@ -176,6 +241,10 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
             if let (Some(h), Some(a)) = (head, st.active_pr.as_mut()) {
                 a.head = h;
             }
+        }
+        Msg::ExtraPr(pr) => {
+            st.busy.remove("pr");
+            show_extra_pr(st, tx, pr);
         }
         Msg::Active { number, pr_id, files, diff, info, pending, threads, commits, stale_viewed } => {
             let here = cur_file_path(st);

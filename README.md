@@ -83,6 +83,8 @@ Global:
 PRs pane:
 - `j` / `k` / arrows — move
 - `Enter` — open the selected PR in a dedicated worktree (leaves your checkout untouched)
+- `o` — open a PR by number or URL, for a PR the list does not show. It joins an
+  **Other PRs** group until you quit.
 - `d` / `u` or PgDn / PgUp — scroll the details view
 - `Shift+J` / `Shift+K` — scroll the PR summary line-by-line
 

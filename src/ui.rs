@@ -428,6 +428,7 @@ pub fn pr_rows(st: &State) -> Vec<(bool, String, usize)> {
                 Category::CheckedOut => ("Checked out PR", Category::CheckedOut),
                 Category::Mine => ("My PRs", Category::Mine),
                 Category::Review => ("Requested review", Category::Review),
+                Category::Other => ("Other PRs", Category::Other),
             };
             let n = st.prs.iter().filter(|p| p.category == cat).count();
             rows.push((true, format!("{label} ({n})"), 0));
@@ -464,7 +465,7 @@ pub fn render(f: &mut Frame, st: &mut State) {
 fn shortcuts_for(st: &State) -> String {
     let common = "g: open web · D: deep review · L: test locally · w: terminal · R: refresh · q: quit";
     match st.focus {
-        Focus::Prs => format!("Enter: open (worktree) · C: checkout local · {common}"),
+        Focus::Prs => format!("Enter: open (worktree) · o: open PR # · C: checkout local · {common}"),
         Focus::Commits => format!("Space: toggle · a: all/none · Enter: apply range · {common}"),
         Focus::Pending => format!("j/k · Alt+j/k/z: next file · Enter: submit · e: edit · d: delete · H: history · {common}"),
         Focus::Files => match focused_stop(st) {
@@ -1836,6 +1837,10 @@ fn render_overlay(f: &mut Frame, st: &State) -> Option<ModalText> {
         Overlay::Ask { ta } => {
             Some(draw_modal_editor(f, area, ta, sel, "Ask Claude about this hunk",
                 "Enter: launch Claude · Alt+Enter: newline · Ctrl+Bksp: del word · Esc: cancel"))
+        }
+        Overlay::PrNumber { ta } => {
+            Some(draw_modal_editor(f, area, ta, sel, "Open PR by number or URL",
+                "Enter: open · Esc: cancel"))
         }
         Overlay::Confirm { prompt, .. } => {
             let w = (prompt.chars().count() as u16 + 6).clamp(30, area.width.saturating_sub(4));
