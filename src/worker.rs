@@ -20,7 +20,8 @@ pub enum Job {
     LoadBranch { repo_root: String, owner: String, name: String, branch: String },
     /// `wt` is the checkout under review: the worktree the PR was opened in.
     LoadActive { wt: String, owner: String, name: String, login: String, number: Option<i64>, local: bool, ignore_ws: bool },
-    LoadCommitDiff { wt: String, first: String, last: String, ignore_ws: bool },
+    /// `history`: the commits are a branch's first-parent history, see [`api::load_history_range`].
+    LoadCommitDiff { wt: String, first: String, last: String, ignore_ws: bool, history: bool },
     /// The file contents the diff's `index` lines name, for highlighting.
     LoadBlobs { wt: String, hashes: Vec<String> },
     OpenPr { repo_root: String, owner: String, name: String, number: i64, head: String },
@@ -206,6 +207,7 @@ fn run(job: &Job, tx: &Sender<Msg>) -> anyhow::Result<Msg> {
             let (commits, history) = api::branch_commits(wt, repo_root, owner, name)?;
             let oldest = if history { commits.first() } else { commits.last() };
             let (diff, info) = match (oldest, commits.first()) {
+                (Some(oldest), Some(newest)) if history => api::load_history_range(wt, &oldest.oid, &newest.oid, *ignore_ws)?,
                 (Some(oldest), Some(newest)) => api::load_diff_range(wt, &oldest.oid, &newest.oid, *ignore_ws)?,
                 _ => (HashMap::new(), HashMap::new()),
             };
@@ -223,8 +225,12 @@ fn run(job: &Job, tx: &Sender<Msg>) -> anyhow::Result<Msg> {
             }
         }
         Job::LoadBlobs { wt, hashes } => Msg::Blobs(api::load_blobs(wt, hashes)?),
-        Job::LoadCommitDiff { wt, first, last, ignore_ws } => {
-            let (diff, info) = api::load_diff_range(wt, first, last, *ignore_ws)?;
+        Job::LoadCommitDiff { wt, first, last, ignore_ws, history } => {
+            let (diff, info) = if *history {
+                api::load_history_range(wt, first, last, *ignore_ws)?
+            } else {
+                api::load_diff_range(wt, first, last, *ignore_ws)?
+            };
             Msg::CommitDiff { diff, info }
         }
         Job::OpenPr { repo_root, owner, name, number, head } => {

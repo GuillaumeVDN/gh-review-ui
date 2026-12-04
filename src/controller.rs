@@ -69,6 +69,7 @@ fn reset_review_panels(st: &mut State) {
     st.file_idx = 0;
     st.file_offset = 0;
     st.commits.clear();
+    st.commit_history = false;
     st.commit_selected.clear();
     st.commit_idx = 0;
     st.commit_offset = 0;
@@ -280,7 +281,7 @@ pub fn apply_commit_selection(st: &mut State, tx: &Sender<Job>) {
     );
     let wt = st.active_worktree.clone();
     let ignore_ws = st.ignore_whitespace;
-    submit(st, tx, Job::LoadCommitDiff { wt, first: oldest.oid, last: newest.oid, ignore_ws });
+    submit(st, tx, Job::LoadCommitDiff { wt, first: oldest.oid, last: newest.oid, ignore_ws, history: st.commit_history });
 }
 
 pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
@@ -331,6 +332,7 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
                     st.marked_here.clear();
                     st.seen_lines.clear();
                     st.commits.clear();
+                    st.commit_history = false;
                     st.commit_selected.clear();
                     st.commit_idx = 0;
                     st.commit_offset = 0;
@@ -372,6 +374,7 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
                     let picked = if history { &commits[..commits.len().min(1)] } else { &commits[..] };
                     st.commit_selected = picked.iter().map(|c| c.oid.clone()).collect();
                     st.commits = commits;
+                    st.commit_history = history;
                     st.commit_idx = 0;
                     st.commit_offset = 0;
                     set_diff(st, diff, info);
@@ -713,6 +716,25 @@ Ouvre les fichiers touchés pour avoir la vue complète.
 Explique quel problème la PR résout, et pourquoi. Puis explique comment la modification est \
 organisée : les pièces principales, comment elles s'assemblent, et dans quel ordre lire les fichiers.
 
+";
+
+const DEEP_REVIEW_BRANCH: &str = "\
+Je relis {count} de la branche `{branch}`, de {first} à {last}. Tu tournes dans un worktree de \
+cette branche. Ne modifie rien : fais seulement un rapport.
+
+# 1. Le contexte
+
+Lis les messages des commits avec `git log {log_flags}{first}^..{last}`, puis tout leur diff avec \
+`git diff {first}^ {last}`. Un commit de merge apporte le travail d'une autre branche : \
+`git log <merge>^1..<merge>` liste ses commits. Ouvre les fichiers touchés pour avoir la vue complète.
+
+Explique quel problème ces commits résolvent, et pourquoi. Puis explique comment la modification \
+est organisée : les pièces principales, comment elles s'assemblent, et dans quel ordre lire les \
+fichiers.
+
+";
+
+const DEEP_REVIEW_AUDIT: &str = "\
 # 2. La revue approfondie
 
 Audite la qualité d'implémentation des modifications. Signale d'abord les bugs de correction dont \
@@ -735,13 +757,43 @@ Quelques constats très sûrs valent mieux qu'une longue liste de détails. Donn
 fichier et une ligne, et un remède concret.
 ";
 
-/// Launch Claude on the whole open PR: explain its context, then review it.
+/// The context part of a deep review of a branch: the commits the Commits
+/// pane has selected, since a branch has no PR to describe the change.
+fn branch_review_context(st: &State, branch: &str) -> Option<String> {
+    let picked: Vec<&crate::models::Commit> =
+        st.commits.iter().filter(|c| st.commit_selected.contains(&c.oid)).collect();
+    let (newest, oldest) = (picked.first()?, picked.last()?);
+    let count = match picked.len() {
+        1 => "1 commit".to_string(),
+        n => format!("{n} commits"),
+    };
+    Some(
+        DEEP_REVIEW_BRANCH
+            .replace("{count}", &count)
+            .replace("{branch}", branch)
+            .replace("{first}", oldest.short())
+            .replace("{last}", newest.short())
+            .replace("{log_flags}", if st.commit_history { "--first-parent " } else { "" }),
+    )
+}
+
+/// Launch Claude on the open PR: explain its context, then review it. On a
+/// branch, the review covers the selected commits.
 pub fn deep_review(st: &mut State) {
-    let Some(pr) = st.active_pr.as_ref().filter(|p| !p.is_branch()) else {
+    let Some(pr) = st.active_pr.as_ref() else {
         st.status = "No PR open.".into();
         return;
     };
-    let prompt = DEEP_REVIEW.replace("{num}", &pr.number.to_string()).replace("{title}", &pr.title);
+    let context = if pr.is_branch() {
+        let Some(context) = branch_review_context(st, &pr.head) else {
+            st.status = "Select at least one commit to review.".into();
+            return;
+        };
+        context
+    } else {
+        DEEP_REVIEW.replace("{num}", &pr.number.to_string()).replace("{title}", &pr.title)
+    };
+    let prompt = context + DEEP_REVIEW_AUDIT;
     let cwd = if st.active_worktree.is_empty() { st.repo_root.clone() } else { st.active_worktree.clone() };
     match editor::ask_claude(st, &prompt, &cwd) {
         Ok(()) => st.status = "Launched a deep review in a new terminal…".into(),
@@ -2209,7 +2261,8 @@ pub fn try_open_pending_commit(st: &mut State, tx: &Sender<Job>) {
             let last = wanted.first().cloned().unwrap_or_default();
             let wt = st.active_worktree.clone();
             let ignore_ws = st.ignore_whitespace;
-            submit(st, tx, Job::LoadCommitDiff { wt, first, last, ignore_ws });
+            let history = st.commit_history;
+            submit(st, tx, Job::LoadCommitDiff { wt, first, last, ignore_ws, history });
         }
     }
 }
@@ -2584,6 +2637,21 @@ mod tests {
 
         apply_msg(&mut st, msg(false), &tx);
         assert_eq!(st.commit_selected.len(), 2, "a branch of its own work starts on all of it");
+    }
+
+    #[test]
+    fn a_deep_review_of_a_branch_covers_the_selected_commits() {
+        let mut st = State::default();
+        st.commits = vec![commit("new"), commit("mid"), commit("old")];
+        st.commit_selected = ["mid".to_string(), "old".to_string()].into_iter().collect();
+        st.commit_history = true;
+        let context = branch_review_context(&st, "main").unwrap();
+        assert!(context.contains("2 commits de la branche `main`, de old à mid"));
+        assert!(context.contains("git log --first-parent old^..mid"));
+        assert!(context.contains("git diff old^ mid"));
+
+        st.commit_selected.clear();
+        assert!(branch_review_context(&st, "main").is_none());
     }
 
     #[test]

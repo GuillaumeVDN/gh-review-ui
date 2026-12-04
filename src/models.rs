@@ -371,6 +371,8 @@ pub struct State {
     pub local_mode: bool,
 
     pub commits: Vec<Commit>,
+    /// The commits are a branch's first-parent history rather than its own work.
+    pub commit_history: bool,
     pub commit_selected: HashSet<String>,
     pub commit_idx: usize,
     pub commit_offset: usize,

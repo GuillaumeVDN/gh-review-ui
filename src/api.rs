@@ -337,13 +337,24 @@ pub fn load_diff_range(wt: &str, first_oid: &str, last_oid: &str, ignore_ws: boo
     let Some((from, paths)) = range_bounds(wt, first_oid, last_oid) else {
         return Ok((Diff::new(), Info::new()));
     };
+    diff_from(wt, &from, last_oid, paths.as_deref(), ignore_ws)
+}
+
+/// The diff of `first_oid..last_oid` on the first-parent history of a branch,
+/// such as the default branch. A merge there brings in the work under review,
+/// so the diff starts at the commit before the range and keeps all of it.
+pub fn load_history_range(wt: &str, first_oid: &str, last_oid: &str, ignore_ws: bool) -> Result<(Diff, Info)> {
+    diff_from(wt, &format!("{first_oid}^"), last_oid, None, ignore_ws)
+}
+
+fn diff_from(wt: &str, from: &str, last_oid: &str, paths: Option<&[String]>, ignore_ws: bool) -> Result<(Diff, Info)> {
     let diff = |extra: &[&str]| -> Result<(Diff, Info)> {
         let mut args: Vec<&str> = vec!["git", "diff"];
         let context = format!("-U{DIFF_CONTEXT}");
         args.extend([context.as_str(), "--src-prefix=a/", "--dst-prefix=b/"]);
         args.extend_from_slice(extra);
-        args.extend([from.as_str(), last_oid]);
-        if let Some(paths) = &paths {
+        args.extend([from, last_oid]);
+        if let Some(paths) = paths {
             args.push("--");
             args.extend(paths.iter().map(String::as_str));
         }
@@ -511,7 +522,9 @@ pub fn branch_commits(wt: &str, repo_root: &str, owner: &str, name: &str) -> Res
     let range = if history { "HEAD".to_string() } else { format!("{fork}..HEAD") };
     let mut args = vec!["git", "log", LOG_FORMAT];
     if history {
-        args.extend(["-n", HISTORY_COMMITS]);
+        // A merge stands for the work it brought in, and the list stays one
+        // line, which the contiguous selection of the Commits pane needs.
+        args.extend(["--first-parent", "-n", HISTORY_COMMITS]);
     }
     args.push(&range);
     let raw = sh_cwd(wt, &args)?;
@@ -2183,6 +2196,19 @@ mod range_diff_tests {
         let (root, [_, merge, _]) = fixture("merge");
         let (diff, _) = load_diff_range(root.to_str().unwrap(), &merge, &merge, false).unwrap();
         assert!(diff.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_merge_in_the_history_shows_what_it_brought_in() {
+        let (root, [first, merge, last]) = fixture("history");
+        let wt = root.to_str().unwrap();
+        let (diff, _) = load_history_range(wt, &merge, &merge, false).unwrap();
+        let mut files: Vec<&String> = diff.keys().collect();
+        files.sort();
+        assert_eq!(files, ["dev1.txt", "dev2.txt"]);
+        let (diff, _) = load_history_range(wt, &first, &last, false).unwrap();
+        assert_eq!(diff.len(), 4);
         let _ = std::fs::remove_dir_all(&root);
     }
 

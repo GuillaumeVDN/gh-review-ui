@@ -67,7 +67,8 @@ Global:
 - `g` — open the PR on GitHub: the selected PR in the PRs pane, the open PR elsewhere
 - `R` — refresh PR list + active PR (also reloads details when on the PRs pane)
 - `D` — deep review: launch Claude in the PR worktree. It explains the PR context, then
-  reviews the whole branch for bugs and implementation quality.
+  reviews the whole branch for bugs and implementation quality. On a branch opened with `o`,
+  it reviews the commits selected in the Commits pane.
 - `L` — test locally: Claude serves the PR worktree with `./dd.py up`, cleans and seeds its
   database for the use case, and opens the right page in the browser. The prompt goes to the
   manager's chat when a card is open on this checkout, else to Claude in a new terminal.
@@ -87,7 +88,8 @@ PRs pane:
   **Other PRs** group until you quit. A branch name (or a `/tree/` URL) opens the
   branch instead, in a **Branches** group. A branch has no PR: its commits are the
   ones since the default branch, or the last 50 for the default branch itself,
-  where the review starts on the newest one. Its comments and viewed marks stay
+  where the review starts on the newest one. That list follows the first parent, so a
+  merge stands for all the work it brought in. Its comments and viewed marks stay
   local, and the review only goes to Claude.
 - `d` / `u` or PgDn / PgUp — scroll the details view
 - `Shift+J` / `Shift+K` — scroll the PR summary line-by-line
