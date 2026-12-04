@@ -92,12 +92,54 @@ pub fn load_pr(number: i64) -> Result<Pr> {
 }
 
 /// The PR number in `input`: a bare number, `#123`, or a PR URL.
+///
+/// Outside a URL the whole input must be digits, because a branch such as
+/// `123-fix` starts with some.
 pub fn parse_pr_number(input: &str) -> Option<i64> {
     let s = input.trim();
-    let s = s.find("/pull/").map_or(s, |i| &s[i + "/pull/".len()..]);
-    let s = s.trim_start_matches('#');
-    let digits: String = s.chars().take_while(|c| c.is_ascii_digit()).collect();
+    let digits: String = match s.find("/pull/") {
+        Some(i) => s[i + "/pull/".len()..].chars().take_while(|c| c.is_ascii_digit()).collect(),
+        None => s.trim_start_matches('#').to_string(),
+    };
     digits.parse().ok().filter(|n| *n > 0)
+}
+
+/// The branch name in `input`: a bare name, or a GitHub `/tree/` URL.
+pub fn parse_branch_name(input: &str) -> Option<String> {
+    let s = input.trim();
+    let s = s.find("/tree/").map_or(s, |i| &s[i + "/tree/".len()..]);
+    let s = s.split(['?', '#']).next().unwrap_or("").trim_end_matches('/');
+    let valid = !s.is_empty() && !s.starts_with('-') && !s.chars().any(char::is_whitespace);
+    valid.then(|| s.to_string())
+}
+
+/// Fetch `branch` from the remote of this repository, and describe it as a
+/// list entry. Fails when the remote has no such branch.
+pub fn load_branch(repo_root: &str, owner: &str, name: &str, branch: &str) -> Result<Pr> {
+    let tip = fetch_branch(repo_root, owner, name, branch)?;
+    let log = sh(&["git", "-C", repo_root, "log", "-1", "--format=%an%x00%aI", &tip])?;
+    let mut f = log.trim().split('\0');
+    let author = f.next().unwrap_or("").to_string();
+    let date = f.next().unwrap_or("").to_string();
+    Ok(Pr {
+        number: Pr::branch_number(branch),
+        title: branch.to_string(),
+        head: branch.to_string(),
+        author,
+        node_id: String::new(),
+        category: Category::Branch,
+        created_at: date.clone(),
+        updated_at: date,
+    })
+}
+
+/// Update the remote-tracking ref of `branch`; returns the ref.
+fn fetch_branch(repo_root: &str, owner: &str, name: &str, branch: &str) -> Result<String> {
+    let remote = base_remote(repo_root, owner, name);
+    let tracking = format!("refs/remotes/{remote}/{branch}");
+    sh(&["git", "-C", repo_root, "fetch", &remote, &format!("+refs/heads/{branch}:{tracking}")])
+        .map_err(|e| anyhow!("no branch {branch} on {remote}: {e}"))?;
+    Ok(tracking)
 }
 
 pub fn load_prs(repo_root: &str) -> Result<Vec<Pr>> {
@@ -151,12 +193,13 @@ pub fn load_prs(repo_root: &str) -> Result<Vec<Pr>> {
         Category::Review => 1,
         Category::Mine => 2,
         Category::Other => 3,
+        Category::Branch => 4,
     };
     prs.sort_by(|a, b| {
         rank(a).cmp(&rank(b)).then_with(|| match a.category {
             Category::Review => a.created_at.cmp(&b.created_at),
             Category::Mine => b.updated_at.cmp(&a.updated_at),
-            Category::CheckedOut | Category::Other => std::cmp::Ordering::Equal,
+            Category::CheckedOut | Category::Other | Category::Branch => std::cmp::Ordering::Equal,
         })
     });
     Ok(prs)
@@ -450,6 +493,50 @@ fn local_commits(wt: &str, base: &str) -> Result<Vec<Commit>> {
     Ok(parse_commit_log(&raw, &unpushed))
 }
 
+/// How many commits of history a branch with nothing of its own lists.
+const HISTORY_COMMITS: &str = "50";
+
+/// The commits of the branch checked out in `wt`, newest first, and whether
+/// they are its recent history rather than its own work.
+///
+/// A branch that forked from the default branch lists its commits since the
+/// fork. The default branch itself, or a branch with nothing on top of it,
+/// lists its last commits instead.
+pub fn branch_commits(wt: &str, repo_root: &str, owner: &str, name: &str) -> Result<(Vec<Commit>, bool)> {
+    let remote = base_remote(repo_root, owner, name);
+    let base = format!("{remote}/{}", default_branch(wt, &remote));
+    let head = sh_cwd(wt, &["git", "rev-parse", "HEAD"])?.trim().to_string();
+    let fork = sh_cwd(wt, &["git", "merge-base", &base, "HEAD"]).map(|s| s.trim().to_string()).unwrap_or_default();
+    let history = fork.is_empty() || fork == head;
+    let range = if history { "HEAD".to_string() } else { format!("{fork}..HEAD") };
+    let mut args = vec!["git", "log", LOG_FORMAT];
+    if history {
+        args.extend(["-n", HISTORY_COMMITS]);
+    }
+    args.push(&range);
+    let raw = sh_cwd(wt, &args)?;
+    let unpushed: HashSet<String> = sh_cwd(wt, &["git", "rev-list", "HEAD", "--not", "--remotes"])
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    Ok((parse_commit_log(&raw, &unpushed), history))
+}
+
+/// The default branch of `remote`, as git knows it, then as GitHub does.
+fn default_branch(wt: &str, remote: &str) -> String {
+    let prefix = format!("{remote}/");
+    sh_cwd(wt, &["git", "rev-parse", "--abbrev-ref", &format!("{remote}/HEAD")])
+        .ok()
+        .and_then(|s| s.trim().strip_prefix(&prefix).map(str::to_string))
+        .or_else(|| {
+            gh_json(&["repo", "view", "--json", "defaultBranchRef"])
+                .ok()
+                .and_then(|d| d["defaultBranchRef"]["name"].as_str().map(str::to_string))
+        })
+        .unwrap_or_else(|| "main".to_string())
+}
+
 /// Parse the [`LOG_FORMAT`] stream, marking every commit in `unpushed`.
 fn parse_commit_log(raw: &str, unpushed: &HashSet<String>) -> Vec<Commit> {
     raw.split('\x1e')
@@ -525,13 +612,17 @@ pub fn base_remote(repo_root: &str, owner: &str, name: &str) -> String {
 }
 
 pub fn worktree_path(owner: &str, name: &str, number: i64) -> PathBuf {
+    worktrees_dir(owner, name).join(format!("pr-{number}"))
+}
+
+fn branch_worktree_path(owner: &str, name: &str, branch: &str) -> PathBuf {
+    worktrees_dir(owner, name).join(format!("branch-{}", branch.replace('/', "__")))
+}
+
+fn worktrees_dir(owner: &str, name: &str) -> PathBuf {
     let cache = std::env::var("XDG_CACHE_HOME")
         .unwrap_or_else(|_| format!("{}/.cache", std::env::var("HOME").unwrap_or_default()));
-    PathBuf::from(cache)
-        .join("gh-review-ui")
-        .join("worktrees")
-        .join(format!("{owner}__{name}"))
-        .join(format!("pr-{number}"))
+    PathBuf::from(cache).join("gh-review-ui").join("worktrees").join(format!("{owner}__{name}"))
 }
 
 fn is_worktree(path: &str) -> bool {
@@ -584,7 +675,25 @@ pub fn open_pr_worktree(
     let sha = sh(&["git", "-C", repo_root, "rev-parse", &format!("refs/gh-review-ui/pr-{number}")])?
         .trim()
         .to_string();
-    let path = worktree_path(owner, name, number);
+    checkout_in_worktree(repo_root, &worktree_path(owner, name, number), &branch, &sha)
+}
+
+/// Fetch `branch` and check its remote tip out in a dedicated worktree;
+/// returns its path.
+///
+/// A worktree that already has the branch is not reused, unlike for a PR: the
+/// main checkout often holds a stale copy of the default branch, and the review
+/// is of what the remote has.
+pub fn open_branch_worktree(repo_root: &str, owner: &str, name: &str, branch: &str) -> Result<String> {
+    let tip = fetch_branch(repo_root, owner, name, branch)?;
+    let sha = sh(&["git", "-C", repo_root, "rev-parse", &tip])?.trim().to_string();
+    let path = branch_worktree_path(owner, name, branch);
+    checkout_in_worktree(repo_root, &path, &format!("gh-review-ui/branch/{branch}"), &sha)
+}
+
+/// Point the worktree at `path` on `sha`, as local branch `branch`, creating
+/// it when needed; returns its path.
+fn checkout_in_worktree(repo_root: &str, path: &std::path::Path, branch: &str, sha: &str) -> Result<String> {
     let path_str = path.display().to_string();
     if is_worktree(&path_str) {
         // Don't reset a worktree that has uncommitted local edits — that would
@@ -594,14 +703,14 @@ pub fn open_pr_worktree(
             .map(|s| !s.trim().is_empty())
             .unwrap_or(false);
         if !dirty {
-            sh(&["git", "-C", &path_str, "checkout", "-B", &branch, &sha])?;
+            sh(&["git", "-C", &path_str, "checkout", "-B", branch, sha])?;
         }
     } else {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).ok();
         }
         sh(&["git", "-C", repo_root, "worktree", "prune"]).ok();
-        sh(&["git", "-C", repo_root, "worktree", "add", "--force", "-B", &branch, &path_str, &sha])?;
+        sh(&["git", "-C", repo_root, "worktree", "add", "--force", "-B", branch, &path_str, sha])?;
     }
     Ok(path_str)
 }
@@ -1513,6 +1622,18 @@ mod tests {
         assert_eq!(parse_pr_number("https://github.com/o/r/pull/123#issuecomment-9"), Some(123));
         assert_eq!(parse_pr_number("abc"), None);
         assert_eq!(parse_pr_number("0"), None);
+        assert_eq!(parse_pr_number("123-fix"), None);
+    }
+
+    #[test]
+    fn parse_branch_name_reads_names_and_tree_urls() {
+        assert_eq!(parse_branch_name(" main "), Some("main".into()));
+        assert_eq!(parse_branch_name("gvdn/fix-x"), Some("gvdn/fix-x".into()));
+        assert_eq!(parse_branch_name("https://github.com/o/r/tree/gvdn/fix-x"), Some("gvdn/fix-x".into()));
+        assert_eq!(parse_branch_name("https://github.com/o/r/tree/main/?x=1"), Some("main".into()));
+        assert_eq!(parse_branch_name("two words"), None);
+        assert_eq!(parse_branch_name("--force"), None);
+        assert_eq!(parse_branch_name(""), None);
     }
 
     fn diff_of(entries: &[(&str, &str)]) -> Diff {

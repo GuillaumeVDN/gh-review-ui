@@ -17,12 +17,16 @@ type Info = HashMap<String, Vec<LineInfo>>;
 pub enum Job {
     LoadPrs { repo_root: String },
     LoadPr(i64),
+    LoadBranch { repo_root: String, owner: String, name: String, branch: String },
     /// `wt` is the checkout under review: the worktree the PR was opened in.
     LoadActive { wt: String, owner: String, name: String, login: String, number: Option<i64>, local: bool, ignore_ws: bool },
     LoadCommitDiff { wt: String, first: String, last: String, ignore_ws: bool },
     /// The file contents the diff's `index` lines name, for highlighting.
     LoadBlobs { wt: String, hashes: Vec<String> },
     OpenPr { repo_root: String, owner: String, name: String, number: i64, head: String },
+    OpenBranch { repo_root: String, owner: String, name: String, number: i64, branch: String },
+    /// The [`Job::LoadActive`] of a branch: git alone, and comments kept locally.
+    LoadBranchActive { wt: String, repo_root: String, owner: String, name: String, number: i64, ignore_ws: bool },
     MarkViewed { pr_id: String, path: String, viewed: bool },
     MarkViewedBulk { pr_id: String, paths: Vec<String>, viewed: bool },
     LoadPrDetails(i64),
@@ -79,6 +83,9 @@ pub enum Msg {
         /// Paths GitHub's viewed state can no longer speak for, because a
         /// commit it does not have changes them.
         stale_viewed: std::collections::HashSet<String>,
+        /// The commits are the recent history of a branch, not its own work,
+        /// so the review starts on the newest one alone.
+        history: bool,
     },
     CommitDiff { diff: Diff, info: Info },
     Blobs(crate::syntax::Blobs),
@@ -108,11 +115,11 @@ pub enum Msg {
 pub fn job_tag(job: &Job) -> &'static str {
     match job {
         Job::LoadPrs { .. } => "prs",
-        Job::LoadPr(_) => "pr",
-        Job::LoadActive { .. } => "active",
+        Job::LoadPr(_) | Job::LoadBranch { .. } => "pr",
+        Job::LoadActive { .. } | Job::LoadBranchActive { .. } => "active",
         Job::LoadCommitDiff { .. } => "commitdiff",
         Job::LoadBlobs { .. } => "blobs",
-        Job::OpenPr { .. } => "worktree",
+        Job::OpenPr { .. } | Job::OpenBranch { .. } => "worktree",
         Job::MarkViewed { .. } | Job::MarkViewedBulk { .. } => "viewed",
         Job::LoadPrDetails(_) => "details",
         Job::AddPending { .. } | Job::DiscardPending { .. } | Job::EditPending { .. } => "pending",
@@ -131,6 +138,9 @@ fn run(job: &Job, tx: &Sender<Msg>) -> anyhow::Result<Msg> {
     Ok(match job {
         Job::LoadPrs { repo_root } => Msg::Prs(api::load_prs(repo_root)?),
         Job::LoadPr(number) => Msg::ExtraPr(api::load_pr(*number)?),
+        Job::LoadBranch { repo_root, owner, name, branch } => {
+            Msg::ExtraPr(api::load_branch(repo_root, owner, name, branch)?)
+        }
         Job::LoadActive { wt, owner, name, login, number, local, ignore_ws } => match number {
             None => Msg::Active {
                 number: None,
@@ -142,6 +152,7 @@ fn run(job: &Job, tx: &Sender<Msg>) -> anyhow::Result<Msg> {
                 threads: vec![],
                 commits: vec![],
                 stale_viewed: HashSet::new(),
+                history: false,
             },
             Some(n) => {
                 let (pr_id, files) = api::load_files(owner, name, *n)?;
@@ -187,9 +198,30 @@ fn run(job: &Job, tx: &Sender<Msg>) -> anyhow::Result<Msg> {
                     threads,
                     commits,
                     stale_viewed,
+                    history: false,
                 }
             }
         },
+        Job::LoadBranchActive { wt, repo_root, owner, name, number, ignore_ws } => {
+            let (commits, history) = api::branch_commits(wt, repo_root, owner, name)?;
+            let oldest = if history { commits.first() } else { commits.last() };
+            let (diff, info) = match (oldest, commits.first()) {
+                (Some(oldest), Some(newest)) => api::load_diff_range(wt, &oldest.oid, &newest.oid, *ignore_ws)?,
+                _ => (HashMap::new(), HashMap::new()),
+            };
+            Msg::Active {
+                number: Some(*number),
+                pr_id: String::new(),
+                files: vec![],
+                diff,
+                info,
+                pending: api::load_local_comments(owner, name, *number),
+                threads: vec![],
+                commits,
+                stale_viewed: HashSet::new(),
+                history,
+            }
+        }
         Job::LoadBlobs { wt, hashes } => Msg::Blobs(api::load_blobs(wt, hashes)?),
         Job::LoadCommitDiff { wt, first, last, ignore_ws } => {
             let (diff, info) = api::load_diff_range(wt, first, last, *ignore_ws)?;
@@ -197,6 +229,10 @@ fn run(job: &Job, tx: &Sender<Msg>) -> anyhow::Result<Msg> {
         }
         Job::OpenPr { repo_root, owner, name, number, head } => {
             let path = api::open_pr_worktree(repo_root, owner, name, *number, head)?;
+            Msg::PrOpened { number: *number, path }
+        }
+        Job::OpenBranch { repo_root, owner, name, number, branch } => {
+            let path = api::open_branch_worktree(repo_root, owner, name, branch)?;
             Msg::PrOpened { number: *number, path }
         }
         Job::MarkViewed { pr_id, path, viewed } => {

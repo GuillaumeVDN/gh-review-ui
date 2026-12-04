@@ -22,6 +22,9 @@ pub enum Category {
     Mine,
     /// Opened by number: none of the searches lists it.
     Other,
+    /// A branch opened by name. It has no PR: `number` is [`Pr::branch_number`]
+    /// and `head` is the branch.
+    Branch,
 }
 
 #[derive(Clone, Debug)]
@@ -34,6 +37,24 @@ pub struct Pr {
     pub category: Category,
     pub created_at: String,
     pub updated_at: String,
+}
+
+impl Pr {
+    pub fn is_branch(&self) -> bool {
+        self.category == Category::Branch
+    }
+
+    /// The name the panes show: `#123`, or the branch.
+    pub fn label(&self) -> String {
+        if self.is_branch() { self.head.clone() } else { format!("#{}", self.number) }
+    }
+
+    /// A stable, negative stand-in for the PR number of `branch`. The local
+    /// stores key on it, so it must not change between sessions or builds.
+    pub fn branch_number(branch: &str) -> i64 {
+        let h = crate::seen::fnv(&[branch]);
+        -((h >> 2) as i64) - 1
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -235,7 +256,8 @@ pub enum Overlay {
     Hooks { title: String, lines: Vec<String>, failed: bool, scroll: usize },
     /// Free-text question to launch a Claude session about the selected hunk.
     Ask { ta: TextArea },
-    /// The number (or URL) of a PR to open, for one the list does not show.
+    /// The number or URL of a PR to open, or the name of a branch, for one
+    /// the list does not show.
     PrNumber { ta: TextArea },
     /// A yes/no confirmation before a destructive action.
     Confirm { prompt: String, kind: ConfirmKind },
@@ -338,7 +360,7 @@ pub struct State {
     pub viewer: String,
 
     pub prs: Vec<Pr>,
-    /// PRs opened by number, kept in the list across refreshes.
+    /// PRs and branches opened by `o`, kept in the list across refreshes.
     pub extra_prs: Vec<Pr>,
     pub pr_idx: usize,
     pub pr_offset: usize,

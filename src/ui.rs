@@ -429,6 +429,7 @@ pub fn pr_rows(st: &State) -> Vec<(bool, String, usize)> {
                 Category::Mine => ("My PRs", Category::Mine),
                 Category::Review => ("Requested review", Category::Review),
                 Category::Other => ("Other PRs", Category::Other),
+                Category::Branch => ("Branches", Category::Branch),
             };
             let n = st.prs.iter().filter(|p| p.category == cat).count();
             rows.push((true, format!("{label} ({n})"), 0));
@@ -465,7 +466,7 @@ pub fn render(f: &mut Frame, st: &mut State) {
 fn shortcuts_for(st: &State) -> String {
     let common = "g: open web · D: deep review · L: test locally · w: terminal · R: refresh · q: quit";
     match st.focus {
-        Focus::Prs => format!("Enter: open (worktree) · o: open PR # · C: checkout local · {common}"),
+        Focus::Prs => format!("Enter: open (worktree) · o: open PR/branch · C: checkout local · {common}"),
         Focus::Commits => format!("Space: toggle · a: all/none · Enter: apply range · {common}"),
         Focus::Pending => format!("j/k · Alt+j/k/z: next file · Enter: submit · e: edit · d: delete · H: history · {common}"),
         Focus::Files => match focused_stop(st) {
@@ -496,7 +497,8 @@ fn render_prs(f: &mut Frame, st: &mut State, area: Rect) {
         let pr = &st.prs[idx];
         let active = st.active_pr.as_ref().map_or(false, |a| a.number == pr.number);
         let selected = idx == st.pr_idx && focused;
-        let prefix = format!("{}#{} ", if active { "● " } else { "  " }, pr.number);
+        let marker = if active { "● " } else { "  " };
+        let prefix = if pr.is_branch() { marker.to_string() } else { format!("{marker}#{} ", pr.number) };
         let mut base = if active { theme::active_pr() } else { Style::default() };
         if selected {
             base = base.add_modifier(Modifier::BOLD);
@@ -570,7 +572,7 @@ fn render_files(f: &mut Frame, st: &mut State, area: Rect) {
     if let Some(pr) = &st.active_pr {
         let shown: Vec<_> = st.files.iter().filter(|f| !crate::tree::is_hidden(st, &f.path)).collect();
         let n = shown.iter().filter(|f| f.viewed).count();
-        title = format!("[3] Files #{}  {}/{} viewed", pr.number, n, shown.len());
+        title = format!("[3] Files {}  {}/{} viewed", pr.label(), n, shown.len());
         let partial = shown.iter().filter(|f| !f.viewed && st.partial_paths.contains(&f.path)).count();
         if partial > 0 {
             title.push_str(&format!(" · {partial} partly"));
@@ -1548,6 +1550,19 @@ fn render_diff(f: &mut Frame, st: &mut State, area: Rect) {
 
 fn render_pr_details(f: &mut Frame, st: &mut State, area: Rect) {
     let pr = st.prs.get(st.pr_idx);
+    if let Some(p) = pr.filter(|p| p.is_branch()) {
+        let b = block(&format!("Branch {}", p.head), false, false);
+        let inner = b.inner(area);
+        f.render_widget(b, area);
+        let out = vec![
+            Line::styled(format!("Last commit by {}, {}", p.author, p.updated_at), theme::dim()),
+            Line::from(""),
+            Line::from("No PR. Enter opens the branch: its commits since the default branch, or the"),
+            Line::from("last commits of the default branch itself. Comments stay local."),
+        ];
+        f.render_widget(Paragraph::new(out), inner);
+        return;
+    }
     let (title, data) = match pr {
         Some(p) => (format!("PR #{} · {}", p.number, p.title), st.pr_details.get(&p.number)),
         None => ("PR details".to_string(), None),
@@ -1839,7 +1854,7 @@ fn render_overlay(f: &mut Frame, st: &State) -> Option<ModalText> {
                 "Enter: launch Claude · Alt+Enter: newline · Ctrl+Bksp: del word · Esc: cancel"))
         }
         Overlay::PrNumber { ta } => {
-            Some(draw_modal_editor(f, area, ta, sel, "Open PR by number or URL",
+            Some(draw_modal_editor(f, area, ta, sel, "Open a PR by number or URL, or a branch by name",
                 "Enter: open · Esc: cancel"))
         }
         Overlay::Confirm { prompt, .. } => {

@@ -31,7 +31,7 @@ pub fn line_keys(lines: &[String]) -> Vec<Option<u64>> {
 }
 
 /// FNV-1a: the keys go to disk, so the hash must not change between builds.
-fn fnv(parts: &[&str]) -> u64 {
+pub(crate) fn fnv(parts: &[&str]) -> u64 {
     let mut h: u64 = 0xcbf29ce484222325;
     for part in parts {
         for b in part.bytes().chain([0]) {

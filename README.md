@@ -84,7 +84,11 @@ PRs pane:
 - `j` / `k` / arrows — move
 - `Enter` — open the selected PR in a dedicated worktree (leaves your checkout untouched)
 - `o` — open a PR by number or URL, for a PR the list does not show. It joins an
-  **Other PRs** group until you quit.
+  **Other PRs** group until you quit. A branch name (or a `/tree/` URL) opens the
+  branch instead, in a **Branches** group. A branch has no PR: its commits are the
+  ones since the default branch, or the last 50 for the default branch itself,
+  where the review starts on the newest one. Its comments and viewed marks stay
+  local, and the review only goes to Claude.
 - `d` / `u` or PgDn / PgUp — scroll the details view
 - `Shift+J` / `Shift+K` — scroll the PR summary line-by-line
 

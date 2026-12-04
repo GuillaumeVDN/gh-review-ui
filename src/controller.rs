@@ -115,8 +115,16 @@ pub fn begin_open_local_pr(st: &mut State, tx: &Sender<Job>, pr: Pr) {
 
 pub fn confirm_pr_number(st: &mut State, tx: &Sender<Job>) {
     let Overlay::PrNumber { ta } = &st.overlay else { return };
-    let Some(number) = api::parse_pr_number(&ta.text()) else {
-        st.status = "Not a PR number.".into();
+    let text = ta.text();
+    let (number, job) = if let Some(number) = api::parse_pr_number(&text) {
+        st.status = format!("Loading #{number}…");
+        (number, Job::LoadPr(number))
+    } else if let Some(branch) = api::parse_branch_name(&text) {
+        st.status = format!("Fetching {branch}…");
+        let (repo_root, owner, name) = (st.repo_root.clone(), st.repo_owner.clone(), st.repo_name.clone());
+        (Pr::branch_number(&branch), Job::LoadBranch { repo_root, owner, name, branch })
+    } else {
+        st.status = "Not a PR number, PR URL or branch.".into();
         return;
     };
     st.overlay = Overlay::None;
@@ -125,8 +133,7 @@ pub fn confirm_pr_number(st: &mut State, tx: &Sender<Job>) {
         show_extra_pr(st, tx, pr);
         return;
     }
-    st.status = format!("Loading #{number}…");
-    submit(st, tx, Job::LoadPr(number));
+    submit(st, tx, job);
 }
 
 /// Select `pr` in the list, adding it when no search lists it, and open it.
@@ -137,12 +144,13 @@ fn show_extra_pr(st: &mut State, tx: &Sender<Job>, pr: Pr) {
             st.extra_prs.retain(|p| p.number != pr.number);
             st.extra_prs.push(pr.clone());
             st.prs.push(pr.clone());
-            st.prs.len() - 1
+            branches_last(&mut st.prs);
+            st.prs.iter().position(|p| p.number == pr.number).unwrap_or(0)
         }
     };
     st.pr_idx = idx;
     if st.busy.contains("worktree") || st.busy.contains("active") {
-        st.status = format!("#{} selected; another PR is still opening.", pr.number);
+        st.status = format!("{} selected; another PR is still opening.", pr.label());
         return;
     }
     let pr = st.prs[idx].clone();
@@ -152,10 +160,66 @@ fn show_extra_pr(st: &mut State, tx: &Sender<Job>, pr: Pr) {
 pub fn switch_to_pr(st: &mut State, tx: &Sender<Job>, pr: Pr) {
     // Switching PRs closes any worktree editor left in the group.
     close_worktree_editors(st);
-    if pr.category == Category::CheckedOut {
-        begin_open_local_pr(st, tx, pr);
-    } else {
-        begin_open_pr(st, tx, pr);
+    match pr.category {
+        Category::CheckedOut => begin_open_local_pr(st, tx, pr),
+        Category::Branch => begin_open_branch(st, tx, pr),
+        _ => begin_open_pr(st, tx, pr),
+    }
+}
+
+/// The extras join the list in the order they were opened, and a group shows
+/// once only when its entries are next to each other.
+fn branches_last(prs: &mut [Pr]) {
+    prs.sort_by_key(Pr::is_branch);
+}
+
+/// Check out a branch in a worktree, focus Files, and kick off the open. The
+/// branch has no PR, so its comments stay local.
+fn begin_open_branch(st: &mut State, tx: &Sender<Job>, pr: Pr) {
+    reset_review_panels(st);
+    st.local_mode = true;
+    st.status = format!("Opening {} in a worktree…", pr.head);
+    submit(st, tx, open_branch_job(st, &pr));
+}
+
+fn open_branch_job(st: &State, pr: &Pr) -> Job {
+    Job::OpenBranch {
+        repo_root: st.repo_root.clone(),
+        owner: st.repo_owner.clone(),
+        name: st.repo_name.clone(),
+        number: pr.number,
+        branch: pr.head.clone(),
+    }
+}
+
+/// The job that reads `pr` from the checkout in `st.active_worktree`.
+fn load_active_job(st: &State, pr: &Pr) -> Job {
+    let (wt, owner, name) = (st.active_worktree.clone(), st.repo_owner.clone(), st.repo_name.clone());
+    let ignore_ws = st.ignore_whitespace;
+    if pr.is_branch() {
+        let repo_root = st.repo_root.clone();
+        return Job::LoadBranchActive { wt, repo_root, owner, name, number: pr.number, ignore_ws };
+    }
+    let login = st.viewer.clone();
+    Job::LoadActive { wt, owner, name, login, number: Some(pr.number), local: st.local_mode, ignore_ws }
+}
+
+/// `R` on the open PR: fetch it again, then read it.
+pub fn refresh_active(st: &mut State, tx: &Sender<Job>) {
+    let Some(pr) = st.active_pr.clone() else { return };
+    if st.local_mode && !pr.is_branch() {
+        if !st.busy.contains("active") {
+            let job = load_active_job(st, &pr);
+            submit(st, tx, job);
+        }
+    } else if !st.busy.contains("worktree") && !st.busy.contains("active") {
+        let job = if pr.is_branch() {
+            open_branch_job(st, &pr)
+        } else {
+            let (repo_root, owner, name) = (st.repo_root.clone(), st.repo_owner.clone(), st.repo_name.clone());
+            Job::OpenPr { repo_root, owner, name, number: pr.number, head: pr.head.clone() }
+        };
+        submit(st, tx, job);
     }
 }
 
@@ -177,8 +241,9 @@ pub fn maybe_load_details(st: &mut State, tx: &Sender<Job>) {
     if st.prs.is_empty() || st.busy.contains("details") {
         return;
     }
-    let n = st.prs[st.pr_idx.min(st.prs.len() - 1)].number;
-    if !st.pr_details.contains_key(&n) {
+    let pr = &st.prs[st.pr_idx.min(st.prs.len() - 1)];
+    let n = pr.number;
+    if !pr.is_branch() && !st.pr_details.contains_key(&n) {
         st.pr_details.insert(n, None);
         submit(st, tx, Job::LoadPrDetails(n));
     }
@@ -226,6 +291,7 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
                     prs.push(extra.clone());
                 }
             }
+            branches_last(&mut prs);
             st.prs = prs;
             st.busy.remove("prs");
             if st.pr_idx >= st.prs.len() {
@@ -246,7 +312,7 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
             st.busy.remove("pr");
             show_extra_pr(st, tx, pr);
         }
-        Msg::Active { number, pr_id, files, diff, info, pending, threads, commits, stale_viewed } => {
+        Msg::Active { number, pr_id, files, diff, info, pending, threads, commits, stale_viewed, history } => {
             let here = cur_file_path(st);
             st.busy.remove("active");
             st.pending = pending;
@@ -303,11 +369,13 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
                     st.viewed_by_path = files.iter().map(|f| (f.path.clone(), f.viewed)).collect();
                     st.pr_files = files.clone();
                     st.files = files;
-                    st.commit_selected = commits.iter().map(|c| c.oid.clone()).collect();
+                    let picked = if history { &commits[..commits.len().min(1)] } else { &commits[..] };
+                    st.commit_selected = picked.iter().map(|c| c.oid.clone()).collect();
                     st.commits = commits;
                     st.commit_idx = 0;
                     st.commit_offset = 0;
                     set_diff(st, diff, info);
+                    viewed_from_seen(st);
                     // A file marked viewed elsewhere, or before this store
                     // existed, has no lines on record yet.
                     let unrecorded: Vec<String> = st
@@ -323,8 +391,9 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
                         save_seen(st);
                     }
                     request_blobs(st, tx);
+                    let label = st.active_pr.as_ref().map(Pr::label).unwrap_or_default();
                     st.status = format!(
-                        "#{n} · {} file{} · {} commit{}{}",
+                        "{label} · {} file{} · {} commit{}{}",
                         st.files.len(),
                         if st.files.len() == 1 { "" } else { "s" },
                         st.commits.len(),
@@ -359,6 +428,7 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
                 .collect();
             st.pr_files = st.files.clone();
             set_diff(st, diff, info);
+            viewed_from_seen(st);
             request_blobs(st, tx);
             st.file_offset = 0;
             tree::rebuild(st);
@@ -368,12 +438,22 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
         Msg::PrOpened { number, path } => {
             st.active_worktree = path;
             st.busy.remove("worktree");
-            st.status = format!("Worktree ready for #{number} — loading…");
-            api::save_last_pr(&st.repo_owner, &st.repo_name, number);
-            let (owner, name, login) = (st.repo_owner.clone(), st.repo_name.clone(), st.viewer.clone());
-            let wt = st.active_worktree.clone();
-            let ignore_ws = st.ignore_whitespace;
-            submit(st, tx, Job::LoadActive { wt, owner, name, login, number: Some(number), local: false, ignore_ws });
+            let pr = st.prs.iter().find(|p| p.number == number).cloned().unwrap_or_else(|| Pr {
+                number,
+                title: String::new(),
+                head: String::new(),
+                author: String::new(),
+                node_id: String::new(),
+                category: Category::Review,
+                created_at: String::new(),
+                updated_at: String::new(),
+            });
+            st.status = format!("Worktree ready for {} — loading…", pr.label());
+            if !pr.is_branch() {
+                api::save_last_pr(&st.repo_owner, &st.repo_name, number);
+            }
+            let job = load_active_job(st, &pr);
+            submit(st, tx, job);
         }
         Msg::ViewedOk { paths, viewed } => {
             // Optimistic state already matches; just confirm and clear the record.
@@ -592,16 +672,12 @@ pub fn confirm_ask(st: &mut State) {
         return;
     }
 
-    let (num, title) = st
-        .active_pr
-        .as_ref()
-        .map(|p| (p.number, p.title.clone()))
-        .unwrap_or((0, String::new()));
+    let subject = review_subject(st);
     let file = path.as_deref().unwrap_or("?");
     let prompt = format!(
-        "Je relis la PR GitHub #{num} ({title}) et j'ai une question sur une modification.\n\n\
+        "Je relis {subject} et j'ai une question sur une modification.\n\n\
          Fichier : {file}\n\
-         Tu tournes dans le worktree de la PR, tu peux donc ouvrir ce fichier pour tout le contexte.\n\n\
+         Tu tournes dans son worktree, tu peux donc ouvrir ce fichier pour tout le contexte.\n\n\
          Le hunk de diff concerné :\n\
          ```diff\n{snippet}```\n\n\
          Ma question :\n{question}\n"
@@ -661,7 +737,7 @@ fichier et une ligne, et un remède concret.
 
 /// Launch Claude on the whole open PR: explain its context, then review it.
 pub fn deep_review(st: &mut State) {
-    let Some(pr) = st.active_pr.as_ref() else {
+    let Some(pr) = st.active_pr.as_ref().filter(|p| !p.is_branch()) else {
         st.status = "No PR open.".into();
         return;
     };
@@ -697,7 +773,7 @@ pour tester.
 /// opened on its page: in the manager's chat when a card is open on this
 /// checkout, else in a new terminal.
 pub fn test_locally(st: &mut State) {
-    let Some(pr) = st.active_pr.as_ref() else {
+    let Some(pr) = st.active_pr.as_ref().filter(|p| !p.is_branch()) else {
         st.status = "No PR open.".into();
         return;
     };
@@ -1284,6 +1360,10 @@ pub fn confirm_review(st: &mut State, tx: &Sender<Job>) {
         return;
     }
 
+    if pr.is_branch() {
+        st.status = "A branch has no PR to review: only Send to Claude applies.".into();
+        return;
+    }
     let (owner, name, login) = (st.repo_owner.clone(), st.repo_name.clone(), st.viewer.clone());
     if st.local_mode {
         // Comments live locally — post them all to the PR, then submit the review.
@@ -1298,16 +1378,21 @@ pub fn confirm_review(st: &mut State, tx: &Sender<Job>) {
     submit(st, tx, Job::SubmitReview { owner, name, number: pr.number, login, pr_id: pr.node_id, event, body });
 }
 
+/// What the Claude prompts say is under review.
+fn review_subject(st: &State) -> String {
+    match &st.active_pr {
+        Some(p) if p.is_branch() => format!("la branche `{}`", p.head),
+        Some(p) => format!("la PR GitHub #{} ({})", p.number, p.title),
+        None => "une PR GitHub".to_string(),
+    }
+}
+
 /// Assemble a prompt handing all pending review comments (with diff context) to
 /// Claude to address in the checkout.
 fn build_review_prompt(st: &State, body: &str) -> String {
-    let (num, title) = st
-        .active_pr
-        .as_ref()
-        .map(|p| (p.number, p.title.clone()))
-        .unwrap_or((0, String::new()));
+    let subject = review_subject(st);
     let mut s = format!(
-        "Je relis la PR GitHub #{num} ({title}). Tu es dans son checkout. \
+        "Je relis {subject}. Tu es dans son checkout. \
          Traite ces commentaires de revue en modifiant le code, ou réponds à un commentaire quand \
          c'est une question plutôt qu'une demande claire de modification :\n\n"
     );
@@ -1538,6 +1623,23 @@ fn record_seen(st: &mut State, path: &str, viewed: bool) {
         st.seen_lines.entry(path.to_string()).or_default().extend(keys.iter().flatten());
     }
     st.partial_paths = crate::seen::partial(&st.line_keys, &st.seen_lines);
+}
+
+/// A branch has no PR to hold its viewed marks, so a file counts as viewed
+/// when every changed line it shows was seen.
+fn viewed_from_seen(st: &mut State) {
+    if !st.active_pr.as_ref().is_some_and(Pr::is_branch) {
+        return;
+    }
+    for f in st.files.iter_mut() {
+        let keys: Vec<u64> = st.line_keys.get(&f.path).map(|k| k.iter().flatten().copied().collect()).unwrap_or_default();
+        if keys.is_empty() {
+            continue;
+        }
+        f.viewed = st.seen_lines.get(&f.path).is_some_and(|seen| keys.iter().all(|k| seen.contains(k)));
+        st.viewed_by_path.insert(f.path.clone(), f.viewed);
+    }
+    st.pr_files = st.files.clone();
 }
 
 fn save_seen(st: &State) {
@@ -1816,15 +1918,8 @@ pub fn reload_active(st: &mut State, tx: &Sender<Job>) {
     if st.busy.contains("active") {
         return;
     }
-    let (wt, owner, name, login) = (
-        st.active_worktree.clone(),
-        st.repo_owner.clone(),
-        st.repo_name.clone(),
-        st.viewer.clone(),
-    );
-    let local = st.local_mode;
-    let ignore_ws = st.ignore_whitespace;
-    submit(st, tx, Job::LoadActive { wt, owner, name, login, number: Some(pr.number), local, ignore_ws });
+    let job = load_active_job(st, &pr);
+    submit(st, tx, job);
 }
 
 /// Ask to revert the selected file's local change (confirmation before the
@@ -2434,6 +2529,75 @@ mod tests {
 
         assert_eq!(clear_stale_marks(&mut files, &stale, &std::collections::HashSet::new(), &known), 0);
         assert!(!files[0].viewed, "the mark still goes");
+    }
+
+    fn branch(name: &str) -> Pr {
+        Pr { number: Pr::branch_number(name), head: name.into(), category: Category::Branch, ..pr(0) }
+    }
+
+    #[test]
+    fn o_with_a_branch_name_fetches_the_branch() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut st = State::default();
+        st.overlay = Overlay::PrNumber { ta: TextArea::new("gvdn/fix-x") };
+        confirm_pr_number(&mut st, &tx);
+        let jobs: Vec<Job> = rx.try_iter().collect();
+        assert!(matches!(&jobs[..], [Job::LoadBranch { branch, .. }] if branch == "gvdn/fix-x"));
+    }
+
+    #[test]
+    fn an_opened_branch_joins_the_list_after_the_prs() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut st = State::default();
+        st.prs = vec![pr(1)];
+        apply_msg(&mut st, Msg::ExtraPr(branch("main")), &tx);
+        apply_msg(&mut st, Msg::ExtraPr(Pr { number: 9, category: Category::Other, ..pr(9) }), &tx);
+        let order: Vec<Category> = st.prs.iter().map(|p| p.category).collect();
+        assert_eq!(order, [Category::CheckedOut, Category::Other, Category::Branch]);
+        assert_eq!(st.prs[st.pr_idx].number, 9);
+        assert!(rx.try_iter().any(|j| matches!(j, Job::OpenBranch { branch, .. } if branch == "main")));
+    }
+
+    /// The default branch lists its recent history, and a review of all of
+    /// it at once is a review of nothing in particular.
+    #[test]
+    fn the_history_of_a_branch_starts_on_its_newest_commit() {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut st = State::default();
+        let main = branch("main");
+        st.prs = vec![main.clone()];
+        let msg = |history| Msg::Active {
+            number: Some(main.number),
+            pr_id: String::new(),
+            files: vec![],
+            diff: Default::default(),
+            info: Default::default(),
+            pending: vec![],
+            threads: vec![],
+            commits: vec![commit("new"), commit("old")],
+            stale_viewed: Default::default(),
+            history,
+        };
+        apply_msg(&mut st, msg(true), &tx);
+        assert_eq!(st.commit_selected, ["new".to_string()].into_iter().collect());
+        assert!(st.status.starts_with("main · "));
+
+        apply_msg(&mut st, msg(false), &tx);
+        assert_eq!(st.commit_selected.len(), 2, "a branch of its own work starts on all of it");
+    }
+
+    #[test]
+    fn a_branch_file_is_viewed_when_all_its_lines_were_seen() {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut st = State::default();
+        st.active_pr = Some(branch("main"));
+        let lines: Vec<String> = ["@@ -1 +1 @@", "-a", "+b"].iter().map(|l| l.to_string()).collect();
+        let keys: std::collections::HashSet<u64> = crate::seen::line_keys(&lines).into_iter().flatten().collect();
+        st.seen_lines.insert("x.rs".into(), keys);
+        let diff = [("x.rs".to_string(), lines.clone()), ("y.rs".to_string(), lines)].into_iter().collect();
+        apply_msg(&mut st, Msg::CommitDiff { diff, info: Default::default() }, &tx);
+        let viewed: Vec<(&str, bool)> = st.files.iter().map(|f| (f.path.as_str(), f.viewed)).collect();
+        assert_eq!(viewed, [("x.rs", true), ("y.rs", false)]);
     }
 
     /// GitHub rejects a mark on a path the PR does not have, so those never go

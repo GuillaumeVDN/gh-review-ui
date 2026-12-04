@@ -286,19 +286,7 @@ fn refresh(st: &mut State, tx: &mpsc::Sender<Job>) {
         let repo_root = st.repo_root.clone();
         controller::submit(st, tx, Job::LoadPrs { repo_root });
     }
-    if let Some(pr) = st.active_pr.clone() {
-        if st.local_mode {
-            if !st.busy.contains("active") {
-                let (owner, name, login) = (st.repo_owner.clone(), st.repo_name.clone(), st.viewer.clone());
-                let wt = st.active_worktree.clone();
-                let ignore_ws = st.ignore_whitespace;
-                controller::submit(st, tx, Job::LoadActive { wt, owner, name, login, number: Some(pr.number), local: true, ignore_ws });
-            }
-        } else if !st.busy.contains("worktree") && !st.busy.contains("active") {
-            let (repo_root, owner, name) = (st.repo_root.clone(), st.repo_owner.clone(), st.repo_name.clone());
-            controller::submit(st, tx, Job::OpenPr { repo_root, owner, name, number: pr.number, head: pr.head.clone() });
-        }
-    }
+    controller::refresh_active(st, tx);
     if st.focus == Focus::Prs && !st.prs.is_empty() {
         let n = st.prs[st.pr_idx].number;
         st.pr_details.remove(&n);
@@ -826,13 +814,17 @@ fn selected_is_file(st: &State) -> bool {
 }
 
 fn open_pr_browser(st: &mut State) {
-    let number = match (&st.active_pr, st.prs.get(st.pr_idx)) {
-        (Some(active), _) if st.focus != Focus::Prs => active.number,
-        (_, Some(selected)) => selected.number,
+    let pr = match (&st.active_pr, st.prs.get(st.pr_idx)) {
+        (Some(active), _) if st.focus != Focus::Prs => active.clone(),
+        (_, Some(selected)) => selected.clone(),
         _ => return,
     };
-    editor::open_pr_in_browser(&st.repo_owner, &st.repo_name, number);
-    st.status = format!("Opening #{number} in browser…");
+    if pr.is_branch() {
+        editor::open_url(&format!("https://github.com/{}/{}/tree/{}", st.repo_owner, st.repo_name, pr.head));
+    } else {
+        editor::open_pr_in_browser(&st.repo_owner, &st.repo_name, pr.number);
+    }
+    st.status = format!("Opening {} in browser…", pr.label());
 }
 
 fn checkout_local(st: &mut State, tx: &mpsc::Sender<Job>) {
@@ -843,6 +835,10 @@ fn checkout_local(st: &mut State, tx: &mpsc::Sender<Job>) {
         st.status = "HOME not set.".into();
         return;
     };
+    if st.prs[st.pr_idx].is_branch() {
+        st.status = "C checks out a PR, and a branch has none.".into();
+        return;
+    }
     let number = st.prs[st.pr_idx].number;
     let (owner, name) = (st.repo_owner.clone(), st.repo_name.clone());
     let dir = format!("{home}/Projects/{name}");
