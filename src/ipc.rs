@@ -22,15 +22,32 @@ pub fn checkout_id(root: &str) -> String {
         comps.get(1).unwrap_or(&""),
         comps.first().unwrap_or(&"")
     );
-    raw.chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
+    fit_socket_name(
+        raw.chars()
+            .map(|c| {
+                if c.is_alphanumeric() || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect(),
+    )
+}
+
+/// Unix socket paths are capped at 107 bytes, and branch names can be long.
+/// The hash keeps two long ids with a common prefix apart. It is FNV-1a, so
+/// every build of every tool derives the same id.
+fn fit_socket_name(raw: String) -> String {
+    const MAX: usize = 64;
+    if raw.len() <= MAX {
+        return raw;
+    }
+    let hash = raw.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    let head: String = raw.chars().take(MAX - 17).collect();
+    format!("{head}-{hash:016x}")
 }
 
 pub fn socket_path(root: &str) -> PathBuf {
@@ -224,6 +241,16 @@ pub fn relative_to(root: &str, file: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_checkout_id_fits_in_a_socket_path() {
+        let id = checkout_id("/home/u/Projects/dashdoc-worktrees/feat-fin-1357-handle-rate-numbering-separately-between-base-and-surcharge");
+        assert_eq!(id.len(), 64);
+        assert_eq!(
+            id,
+            "dashdoc-worktrees__feat-fin-1357-handle-rate-nu-8b0e4354c92ddf36"
+        );
+    }
 
     #[test]
     fn the_socket_is_named_after_the_checkout() {

@@ -245,9 +245,7 @@ fn spawn_bash(script: &str, cwd: &str) {
 /// A stable per-checkout id (…/worktrees/owner__repo/pr-N → owner__repo__pr-N,
 /// …/Projects/gh-review-ui → Projects__gh-review-ui).
 fn worktree_id(root: &str) -> String {
-    let comps: Vec<&str> = root.trim_end_matches('/').rsplit('/').take(2).collect();
-    let raw = format!("{}__{}", comps.get(1).unwrap_or(&""), comps.first().unwrap_or(&""));
-    raw.chars().map(|c| if c.is_alphanumeric() || c == '-' { c } else { '_' }).collect()
+    crate::ipc::checkout_id(root)
 }
 
 /// Whether a nvim server is already listening on `sock`.
