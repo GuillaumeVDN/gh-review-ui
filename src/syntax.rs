@@ -100,7 +100,9 @@ fn rules() -> &'static [Rule] {
 pub fn scope_token(stack: &ScopeStack, text: &str) -> Token {
     let mut punctuation = false;
     for scope in stack.scopes.iter().rev() {
-        let Some(rule) = rules().iter().find(|r| r.scope.is_prefix_of(*scope)) else { continue };
+        let Some(rule) = rules().iter().find(|r| r.scope.is_prefix_of(*scope)) else {
+            continue;
+        };
         // `and` reads as a word, `+=` as a mark between two values.
         let worded = text.trim().starts_with(char::is_alphabetic);
         let token = match rule.token {
@@ -139,14 +141,28 @@ fn content_of(line: &str) -> Option<String> {
 }
 
 /// Extensions no syntax names, and the one that reads the same language.
-const ALIASES: [(&str, &str); 5] =
-    [("jsx", "tsx"), ("mjs", "js"), ("cjs", "js"), ("hcl", "tf"), ("tfvars", "tf")];
+const ALIASES: [(&str, &str); 5] = [
+    ("jsx", "tsx"),
+    ("mjs", "js"),
+    ("cjs", "js"),
+    ("hcl", "tf"),
+    ("tfvars", "tf"),
+];
 
-fn syntax_for<'a>(set: &'a SyntaxSet, path: &str, first: Option<&str>) -> Option<&'a SyntaxReference> {
+fn syntax_for<'a>(
+    set: &'a SyntaxSet,
+    path: &str,
+    first: Option<&str>,
+) -> Option<&'a SyntaxReference> {
     let file = std::path::Path::new(path);
     let ext = file.extension().and_then(|e| e.to_str());
     let name = file.file_name().and_then(|e| e.to_str());
-    let alias = ext.and_then(|e| ALIASES.iter().find(|(from, _)| *from == e).map(|(_, to)| *to));
+    let alias = ext.and_then(|e| {
+        ALIASES
+            .iter()
+            .find(|(from, _)| *from == e)
+            .map(|(_, to)| *to)
+    });
     ext.and_then(|e| set.find_syntax_by_extension(e))
         .or_else(|| name.and_then(|n| set.find_syntax_by_extension(n)))
         .or_else(|| alias.and_then(|a| set.find_syntax_by_extension(a)))
@@ -161,7 +177,10 @@ struct Stream {
 
 impl Stream {
     fn new(syntax: &SyntaxReference) -> Self {
-        Stream { parse: ParseState::new(syntax), stack: ScopeStack::new() }
+        Stream {
+            parse: ParseState::new(syntax),
+            stack: ScopeStack::new(),
+        }
     }
 
     fn feed(&mut self, text: &str) -> StyledLine {
@@ -213,7 +232,12 @@ impl HunkParse {
         let first = lines.iter().find_map(|l| content_of(l));
         let syntax = syntax_for(set, path, first.as_deref());
         let start = syntax.unwrap_or_else(|| set.find_syntax_plain_text());
-        HunkParse { syntax, old: Stream::new(start), new: Stream::new(start), next: 0 }
+        HunkParse {
+            syntax,
+            old: Stream::new(start),
+            new: Stream::new(start),
+            next: 0,
+        }
     }
 
     /// The rows from where the last call stopped up to `upto`, or as many as
@@ -268,7 +292,12 @@ impl FileParse {
         let set = syntaxes();
         let syntax = syntax_for(set, path, text.lines().next());
         let start = syntax.unwrap_or_else(|| set.find_syntax_plain_text());
-        FileParse { syntax, stream: Stream::new(start), rows: Vec::new(), next: 0 }
+        FileParse {
+            syntax,
+            stream: Stream::new(start),
+            rows: Vec::new(),
+            next: 0,
+        }
     }
 
     fn extend(&mut self, text: &str, upto: usize, deadline: Instant) {
@@ -316,17 +345,28 @@ fn fingerprint(lines: &[String]) -> u64 {
 /// from the file itself.
 fn sides_agree(lines: &[String], info: &[LineInfo], old: Option<&str>, new: Option<&str>) -> bool {
     let split = |text: Option<&str>| {
-        text.map(|t| t.lines().map(|l| l.replace('\t', "    ")).collect::<Vec<_>>())
+        text.map(|t| {
+            t.lines()
+                .map(|l| l.replace('\t', "    "))
+                .collect::<Vec<_>>()
+        })
     };
     let (old, new) = (split(old), split(new));
     let mut seen = false;
     for (i, line) in lines.iter().enumerate() {
-        let Some(text) = content_of(line) else { continue };
+        let Some(text) = content_of(line) else {
+            continue;
+        };
         let Some(&(o, n)) = info.get(i) else { continue };
         for (side, no) in [(&old, o), (&new, n)] {
             // A side with no blob says nothing; one that has it must match.
-            let (Some(side), Some(no)) = (side, no) else { continue };
-            let Some(held) = usize::try_from(no).ok().and_then(|no| side.get(no.checked_sub(1)?)) else {
+            let (Some(side), Some(no)) = (side, no) else {
+                continue;
+            };
+            let Some(held) = usize::try_from(no)
+                .ok()
+                .and_then(|no| side.get(no.checked_sub(1)?))
+            else {
                 return false;
             };
             if *held != text {
@@ -418,8 +458,9 @@ impl Job {
         // the file and leaving the other plain reads worse than parsing the
         // hunks. A worktree diff never has a blob for its new side.
         let shows = |side: fn(&LineInfo) -> Option<i64>| req.info.iter().any(|i| side(i).is_some());
-        let deepest =
-            |side: fn(&LineInfo) -> Option<i64>| req.info.iter().filter_map(side).max().unwrap_or(0) as usize;
+        let deepest = |side: fn(&LineInfo) -> Option<i64>| {
+            req.info.iter().filter_map(side).max().unwrap_or(0) as usize
+        };
         let named = (!shows(|i| i.0) || old.is_some()) && (!shows(|i| i.1) || new.is_some());
         let mode = match named && sides_agree(&req.lines, &req.info, old, new) {
             true => {
@@ -478,7 +519,9 @@ impl Painter {
                         Some((parse, text, no)) => {
                             let text = text.unwrap_or_default();
                             parse.extend(text, no.max(0) as usize, deadline);
-                            parse.row(no).cloned().or_else(|| (parse.next >= no.max(0) as usize).then(StyledLine::new))
+                            parse.row(no).cloned().or_else(|| {
+                                (parse.next >= no.max(0) as usize).then(StyledLine::new)
+                            })
                         }
                     };
                     let Some(row) = row else { break }; // the file is not read that far yet
@@ -490,7 +533,14 @@ impl Painter {
                 break;
             }
         }
-        (Painting { key: req.key.clone(), from, rows: out }, job.rows >= upto)
+        (
+            Painting {
+                key: req.key.clone(),
+                from,
+                rows: out,
+            },
+            job.rows >= upto,
+        )
     }
 
     fn forget(&mut self) {
@@ -533,7 +583,10 @@ pub struct Highlighter {
 
 impl Default for Highlighter {
     fn default() -> Highlighter {
-        Highlighter { front: RefCell::default(), engine: Engine::Inline(RefCell::default()) }
+        Highlighter {
+            front: RefCell::default(),
+            engine: Engine::Inline(RefCell::default()),
+        }
     }
 }
 
@@ -543,12 +596,18 @@ impl Highlighter {
     pub fn threaded(results: Sender<crate::worker::Msg>) -> Highlighter {
         let (tx, rx) = std::sync::mpsc::channel::<Ask>();
         std::thread::spawn(move || paint_loop(rx, results));
-        Highlighter { front: RefCell::default(), engine: Engine::Thread(tx) }
+        Highlighter {
+            front: RefCell::default(),
+            engine: Engine::Thread(tx),
+        }
     }
 
     /// A highlighter that sends its requests to `tx` and nowhere else.
     pub fn sending(tx: Sender<Ask>) -> Highlighter {
-        Highlighter { front: RefCell::default(), engine: Engine::Thread(tx) }
+        Highlighter {
+            front: RefCell::default(),
+            engine: Engine::Thread(tx),
+        }
     }
 
     /// The colors of `path` as far as they are known, and a request for the
@@ -592,14 +651,23 @@ impl Highlighter {
                 }
             }
         }
-        Painted(self.front.borrow().rows.get(&key).cloned().unwrap_or_default())
+        Painted(
+            self.front
+                .borrow()
+                .rows
+                .get(&key)
+                .cloned()
+                .unwrap_or_default(),
+        )
     }
 
     /// Take in rows the painter finished. A result for a view that is gone, or
     /// one that does not carry on from what is held, is dropped.
     pub fn absorb(&self, painting: Painting) {
         let mut front = self.front.borrow_mut();
-        let Some(rows) = front.rows.get_mut(&painting.key) else { return };
+        let Some(rows) = front.rows.get_mut(&painting.key) else {
+            return;
+        };
         if painting.from != rows.len() {
             return;
         }
@@ -638,7 +706,8 @@ fn paint_loop(rx: Receiver<Ask>, results: Sender<crate::worker::Msg>) {
         }
         let Some(request) = queue.pop() else { continue };
         let (painting, done) = painter.work(&request, Instant::now() + SLICE);
-        if !painting.rows.is_empty() && results.send(crate::worker::Msg::Painted(painting)).is_err() {
+        if !painting.rows.is_empty() && results.send(crate::worker::Msg::Painted(painting)).is_err()
+        {
             return;
         }
         if !done {
@@ -672,7 +741,9 @@ mod tests {
     }
 
     fn role_of<'a>(line: &'a [(Token, String)], text: &str) -> Option<&'a Token> {
-        line.iter().find(|(_, held)| held.trim() == text).map(|(token, _)| token)
+        line.iter()
+            .find(|(_, held)| held.trim() == text)
+            .map(|(token, _)| token)
     }
 
     #[test]
@@ -704,7 +775,11 @@ mod tests {
         assert_eq!(role_of(&out[5], "and"), Some(&Token::KeywordOperator));
         assert_eq!(role_of(&out[5], "None"), Some(&Token::Boolean));
         // The quotes belong to the string they open.
-        assert!(held(&out[4], Token::Str).iter().any(|t| t.starts_with('"')), "{:?}", out[4]);
+        assert!(
+            held(&out[4], Token::Str).iter().any(|t| t.starts_with('"')),
+            "{:?}",
+            out[4]
+        );
     }
 
     #[test]
@@ -742,7 +817,9 @@ mod tests {
             ],
         );
         assert_eq!(role_of(&out[0], "import"), Some(&Token::Import));
-        assert!(held(&out[0], Token::Str).iter().any(|t| t.contains("react")));
+        assert!(held(&out[0], Token::Str)
+            .iter()
+            .any(|t| t.contains("react")));
         assert_eq!(role_of(&out[1], "// a note"), Some(&Token::Comment));
         assert_eq!(role_of(&out[2], "function"), Some(&Token::Keyword));
         assert_eq!(role_of(&out[2], "Card"), Some(&Token::FunctionDef));
@@ -788,7 +865,10 @@ mod tests {
             let found = syntax_for(set, &format!("a.{ext}"), None).map(|s| s.name.as_str());
             assert_eq!(found, Some(name), "{ext}");
         }
-        assert_eq!(syntax_for(set, "Dockerfile", None).map(|s| s.name.as_str()), Some("Dockerfile"));
+        assert_eq!(
+            syntax_for(set, "Dockerfile", None).map(|s| s.name.as_str()),
+            Some("Dockerfile")
+        );
     }
 
     const OLD_PY: &str = "import os\n\n\ndef alpha():\n    \"\"\"Docstring line 1\n    line 2\n    line 3\n    \"\"\"\n    return 1\n\n\ndef beta():\n    return 2\n";
@@ -819,9 +899,12 @@ mod tests {
     }
 
     fn blobs_of(old: &str, new: &str) -> Blobs {
-        [("aaaaaaa".to_string(), Arc::from(old)), ("bbbbbbb".to_string(), Arc::from(new))]
-            .into_iter()
-            .collect()
+        [
+            ("aaaaaaa".to_string(), Arc::from(old)),
+            ("bbbbbbb".to_string(), Arc::from(new)),
+        ]
+        .into_iter()
+        .collect()
     }
 
     #[test]
@@ -860,7 +943,9 @@ mod tests {
     fn a_side_the_diff_shows_needs_its_blob() {
         // Half the file would paint half the diff, so one missing blob sends
         // the file back to its hunks.
-        let blobs: Blobs = [("bbbbbbb".to_string(), Arc::from(NEW_PY))].into_iter().collect();
+        let blobs: Blobs = [("bbbbbbb".to_string(), Arc::from(NEW_PY))]
+            .into_iter()
+            .collect();
         let (_, _, out, at) = painted(blobs);
         let row = out.row(at).unwrap();
         assert!(!held(row, Token::Comment).is_empty(), "{row:?}");
@@ -872,8 +957,9 @@ mod tests {
                    --- /dev/null\n+++ b/n.py\n@@ -0,0 +1,2 @@\n+import os\n+x = 1\n";
         let (files, infos) = crate::diff::parse_diff(raw);
         let (lines, info) = (&files["n.py"], &infos["n.py"]);
-        let blobs: Blobs =
-            [("bbbbbbb".to_string(), Arc::from("import os\nx = 1\n"))].into_iter().collect();
+        let blobs: Blobs = [("bbbbbbb".to_string(), Arc::from("import os\nx = 1\n"))]
+            .into_iter()
+            .collect();
         let out = Highlighter::default().paint("n.py", lines, Some(info), &blobs, lines.len());
         let at = lines.iter().position(|l| l.contains("import")).unwrap();
         let row = out.row(at).unwrap();
@@ -895,18 +981,24 @@ mod tests {
         assert!(out.row(0).is_none(), "nothing is colored before the answer");
         hl.paint("m.py", lines, Some(info), &Blobs::new(), 4);
         hl.paint("m.py", lines, Some(info), &Blobs::new(), 2);
-        let asked: Vec<usize> = asks.try_iter().map(|a| match a {
-            Ask::Paint(r) => r.upto,
-            Ask::Forget => 0,
-        }).collect();
+        let asked: Vec<usize> = asks
+            .try_iter()
+            .map(|a| match a {
+                Ask::Paint(r) => r.upto,
+                Ask::Forget => 0,
+            })
+            .collect();
         assert_eq!(asked, vec![4], "the same range is not asked for twice");
 
         // Scrolling further asks for the rest, and never for less.
         hl.paint("m.py", lines, Some(info), &Blobs::new(), 9);
-        let asked: Vec<usize> = asks.try_iter().map(|a| match a {
-            Ask::Paint(r) => r.upto,
-            Ask::Forget => 0,
-        }).collect();
+        let asked: Vec<usize> = asks
+            .try_iter()
+            .map(|a| match a {
+                Ask::Paint(r) => r.upto,
+                Ask::Forget => 0,
+            })
+            .collect();
         assert_eq!(asked, vec![9]);
     }
 
@@ -919,18 +1011,34 @@ mod tests {
         hl.paint("m.py", lines, Some(info), &Blobs::new(), 9);
 
         let row = |t: Token| vec![(t, "x".to_string())];
-        hl.absorb(Painting { key: key.clone(), from: 0, rows: vec![row(Token::Keyword); 2] });
+        hl.absorb(Painting {
+            key: key.clone(),
+            from: 0,
+            rows: vec![row(Token::Keyword); 2],
+        });
         let out = hl.paint("m.py", lines, Some(info), &Blobs::new(), 9);
         assert_eq!(out.row(1).map(Vec::len), Some(1));
         assert!(out.row(2).is_none(), "the rest has not arrived");
 
         // A partial result carries on from what is held.
-        hl.absorb(Painting { key: key.clone(), from: 2, rows: vec![row(Token::Str)] });
+        hl.absorb(Painting {
+            key: key.clone(),
+            from: 2,
+            rows: vec![row(Token::Str)],
+        });
         let out = hl.paint("m.py", lines, Some(info), &Blobs::new(), 9);
         assert_eq!(out.row(2).map(|r| r[0].0), Some(Token::Str));
         // One that does not is dropped, so the rows stay in step.
-        hl.absorb(Painting { key: key.clone(), from: 0, rows: vec![row(Token::Number); 5] });
-        hl.absorb(Painting { key: key.clone(), from: 8, rows: vec![row(Token::Number)] });
+        hl.absorb(Painting {
+            key: key.clone(),
+            from: 0,
+            rows: vec![row(Token::Number); 5],
+        });
+        hl.absorb(Painting {
+            key: key.clone(),
+            from: 8,
+            rows: vec![row(Token::Number)],
+        });
         let out = hl.paint("m.py", lines, Some(info), &Blobs::new(), 9);
         assert_eq!(out.row(0).map(|r| r[0].0), Some(Token::Keyword));
         assert!(out.row(3).is_none());
@@ -946,9 +1054,16 @@ mod tests {
 
         hl.reset();
         assert!(matches!(asks.try_iter().last(), Some(Ask::Forget)));
-        hl.absorb(Painting { key, from: 0, rows: vec![vec![(Token::Keyword, "x".into())]] });
+        hl.absorb(Painting {
+            key,
+            from: 0,
+            rows: vec![vec![(Token::Keyword, "x".into())]],
+        });
         let out = hl.paint("m.py", lines, Some(info), &Blobs::new(), 9);
-        assert!(out.row(0).is_none(), "the answer belongs to a diff that is gone");
+        assert!(
+            out.row(0).is_none(),
+            "the answer belongs to a diff that is gone"
+        );
     }
 
     #[test]
@@ -987,7 +1102,10 @@ mod tests {
     }
 
     fn held(line: &StyledLine, want: Token) -> Vec<&str> {
-        line.iter().filter(|(t, _)| *t == want).map(|(_, held)| held.as_str()).collect()
+        line.iter()
+            .filter(|(t, _)| *t == want)
+            .map(|(_, held)| held.as_str())
+            .collect()
     }
 
     #[test]
@@ -1014,7 +1132,11 @@ mod tests {
         assert!(held(&hl[2], Token::Keyword).contains(&"fn"), "{:?}", hl[2]);
         // The deleted line's string stays on the old side, the added line's
         // number on the new side: neither stream sees the other's text.
-        assert!(held(&hl[3], Token::Str).iter().any(|t| t.contains("old")), "{:?}", hl[3]);
+        assert!(
+            held(&hl[3], Token::Str).iter().any(|t| t.contains("old")),
+            "{:?}",
+            hl[3]
+        );
         assert!(held(&hl[4], Token::Number).contains(&"42"), "{:?}", hl[4]);
     }
 
@@ -1025,7 +1147,9 @@ mod tests {
             .map(|s| s.to_string())
             .collect();
         let hl = highlight_diff("f.rs", &lines);
-        assert!(held(&hl[1], Token::Comment).iter().any(|t| t.contains("gone")));
+        assert!(held(&hl[1], Token::Comment)
+            .iter()
+            .any(|t| t.contains("gone")));
         assert!(held(&hl[2], Token::Comment).is_empty(), "{:?}", hl[2]);
     }
 
@@ -1041,7 +1165,10 @@ mod tests {
     }
 
     fn rust_diff(n: usize) -> Vec<String> {
-        let mut lines = vec!["diff --git a/f.rs b/f.rs".to_string(), "@@ -1,1 +1,1 @@".to_string()];
+        let mut lines = vec![
+            "diff --git a/f.rs b/f.rs".to_string(),
+            "@@ -1,1 +1,1 @@".to_string(),
+        ];
         for i in 0..n {
             lines.push(format!("+    let x{i} = \"value {i}\"; // note {i}"));
         }
@@ -1065,7 +1192,11 @@ mod tests {
     #[test]
     fn a_very_long_line_is_left_plain() {
         let long = format!("+    query: '{}'", "select 1, ".repeat(200));
-        let lines = vec!["@@ -1 +1 @@".to_string(), long, "+    name: short".to_string()];
+        let lines = vec![
+            "@@ -1 +1 @@".to_string(),
+            long,
+            "+    name: short".to_string(),
+        ];
         let hl = highlight_diff("f.yml", &lines);
         assert!(hl[1].is_empty(), "the long line is not parsed");
         assert!(!hl[2].is_empty(), "the next line still is");

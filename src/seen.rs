@@ -25,7 +25,11 @@ pub fn line_keys(lines: &[String]) -> Vec<Option<u64>> {
             if !crate::diff::is_add(l) && !crate::diff::is_del(l) {
                 return None;
             }
-            Some(fnv(&[neighbour(i.checked_sub(1)), l, neighbour(Some(i + 1))]))
+            Some(fnv(&[
+                neighbour(i.checked_sub(1)),
+                l,
+                neighbour(Some(i + 1)),
+            ]))
         })
         .collect()
 }
@@ -49,7 +53,9 @@ pub fn partial(
 ) -> HashSet<String> {
     keys.iter()
         .filter(|(path, ks)| {
-            let Some(s) = seen.get(*path) else { return false };
+            let Some(s) = seen.get(*path) else {
+                return false;
+            };
             let ks: Vec<u64> = ks.iter().flatten().copied().collect();
             ks.iter().any(|k| s.contains(k)) && ks.iter().any(|k| !s.contains(k))
         })
@@ -67,7 +73,15 @@ mod tests {
 
     #[test]
     fn only_changed_lines_have_a_key() {
-        let keys = line_keys(&lines(&["diff --git a/x b/x", "--- a/x", "+++ b/x", "@@ -1 +1 @@", " a", "-b", "+c"]));
+        let keys = line_keys(&lines(&[
+            "diff --git a/x b/x",
+            "--- a/x",
+            "+++ b/x",
+            "@@ -1 +1 @@",
+            " a",
+            "-b",
+            "+c",
+        ]));
         let has: Vec<bool> = keys.iter().map(Option::is_some).collect();
         assert_eq!(has, [false, false, false, false, false, true, true]);
     }
@@ -77,17 +91,42 @@ mod tests {
     #[test]
     fn a_hunk_above_keeps_the_lines_below_seen() {
         let before = lines(&["@@ -10,3 +10,3 @@", " a", "-b", "+c", " d"]);
-        let after = lines(&["@@ -1,2 +1,3 @@", " x", "+new", " y", "@@ -10,3 +11,3 @@", " a", "-b", "+c", " d"]);
+        let after = lines(&[
+            "@@ -1,2 +1,3 @@",
+            " x",
+            "+new",
+            " y",
+            "@@ -10,3 +11,3 @@",
+            " a",
+            "-b",
+            "+c",
+            " d",
+        ]);
         let seen: HashSet<u64> = line_keys(&before).into_iter().flatten().collect();
         let keys = line_keys(&after);
-        let is_seen: Vec<bool> = keys.iter().map(|k| k.is_some_and(|k| seen.contains(&k))).collect();
-        assert_eq!(is_seen, [false, false, false, false, false, false, true, true, false]);
+        let is_seen: Vec<bool> = keys
+            .iter()
+            .map(|k| k.is_some_and(|k| seen.contains(&k)))
+            .collect();
+        assert_eq!(
+            is_seen,
+            [false, false, false, false, false, false, true, true, false]
+        );
     }
 
     #[test]
     fn the_same_line_in_another_place_is_not_seen() {
         let before = lines(&["@@ -1,2 +1,3 @@", " fn a() {", "+}", " "]);
-        let after = lines(&["@@ -1,2 +1,3 @@", " fn a() {", "+}", " ", "@@ -9,2 +10,3 @@", " fn b() {", "+}", " "]);
+        let after = lines(&[
+            "@@ -1,2 +1,3 @@",
+            " fn a() {",
+            "+}",
+            " ",
+            "@@ -9,2 +10,3 @@",
+            " fn b() {",
+            "+}",
+            " ",
+        ]);
         let seen: HashSet<u64> = line_keys(&before).into_iter().flatten().collect();
         let keys = line_keys(&after);
         assert!(seen.contains(&keys[2].unwrap()));
@@ -100,9 +139,19 @@ mod tests {
         let ks = line_keys(&diff);
         let all: HashSet<u64> = ks.iter().flatten().copied().collect();
         let one: HashSet<u64> = ks.iter().flatten().take(1).copied().collect();
-        let keys: HashMap<String, Vec<Option<u64>>> =
-            [("all.rs".into(), ks.clone()), ("one.rs".into(), ks.clone()), ("none.rs".into(), ks)].into_iter().collect();
-        let seen: HashMap<String, HashSet<u64>> = [("all.rs".into(), all), ("one.rs".into(), one)].into_iter().collect();
-        assert_eq!(partial(&keys, &seen), ["one.rs".to_string()].into_iter().collect());
+        let keys: HashMap<String, Vec<Option<u64>>> = [
+            ("all.rs".into(), ks.clone()),
+            ("one.rs".into(), ks.clone()),
+            ("none.rs".into(), ks),
+        ]
+        .into_iter()
+        .collect();
+        let seen: HashMap<String, HashSet<u64>> = [("all.rs".into(), all), ("one.rs".into(), one)]
+            .into_iter()
+            .collect();
+        assert_eq!(
+            partial(&keys, &seen),
+            ["one.rs".to_string()].into_iter().collect()
+        );
     }
 }

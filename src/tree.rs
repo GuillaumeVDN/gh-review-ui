@@ -29,19 +29,26 @@ pub fn is_test_path(path: &str) -> bool {
     let python_test = name.ends_with(".py")
         && (name.starts_with("tests_")
             || name.starts_with("ecosystem_tests_")
-            || name.starts_with("test_") || name == "conftest.py");
+            || name.starts_with("test_")
+            || name == "conftest.py");
     python_test
         || name.contains(".test.")
         || name.contains(".spec.")
         || name.ends_with(".perf.yml")
-        || path.split('/').any(|part| part == "__tests__" || part == "__snapshots__")
+        || path
+            .split('/')
+            .any(|part| part == "__tests__" || part == "__snapshots__")
 }
 
 pub fn is_hidden(st: &State, path: &str) -> bool {
     st.hide_tests && is_test_path(path)
 }
 
-fn build_visible_tree(paths: &[String], collapsed: &HashSet<String>, hide_tests: bool) -> Vec<TreeRow> {
+fn build_visible_tree(
+    paths: &[String],
+    collapsed: &HashSet<String>,
+    hide_tests: bool,
+) -> Vec<TreeRow> {
     let mut root = Node::Dir(HashMap::new());
     for (i, path) in paths.iter().enumerate() {
         if hide_tests && is_test_path(path) {
@@ -67,7 +74,13 @@ fn build_visible_tree(paths: &[String], collapsed: &HashSet<String>, hide_tests:
     out
 }
 
-fn walk(node: &Node, prefix: &str, depth: usize, collapsed: &HashSet<String>, out: &mut Vec<TreeRow>) {
+fn walk(
+    node: &Node,
+    prefix: &str,
+    depth: usize,
+    collapsed: &HashSet<String>,
+    out: &mut Vec<TreeRow>,
+) {
     let map = match node {
         Node::Dir(m) => m,
         Node::File(_) => return,
@@ -166,7 +179,9 @@ pub fn fold_staged_dirs(st: &mut State) -> usize {
     for e in st.edit_files.iter().filter(|e| !is_hidden(st, &e.path)) {
         let parts: Vec<&str> = e.path.split('/').collect();
         for d in 1..parts.len() {
-            dirs.entry(parts[..d].join("/")).or_default().push(e.path.clone());
+            dirs.entry(parts[..d].join("/"))
+                .or_default()
+                .push(e.path.clone());
         }
     }
     // Decided before collapsing: `stage_state` borrows the state we are about
@@ -196,13 +211,10 @@ pub fn fold_staged_dirs(st: &mut State) -> usize {
 pub fn first_unstaged_in_dir(st: &State, dir_path: &str) -> Option<usize> {
     let prefix = format!("{dir_path}/");
     st.edit_tree.iter().position(|row| match row {
-        TreeRow::File { index, .. } => st
-            .edit_files
-            .get(*index)
-            .is_some_and(|e| {
-                e.path.starts_with(&prefix)
-                    && crate::navigation::stage_state(st, &e.path) != StageState::Staged
-            }),
+        TreeRow::File { index, .. } => st.edit_files.get(*index).is_some_and(|e| {
+            e.path.starts_with(&prefix)
+                && crate::navigation::stage_state(st, &e.path) != StageState::Staged
+        }),
         _ => false,
     })
 }
@@ -275,7 +287,10 @@ fn next_pending_index(
     // Stable display order over file indices, independent of the current collapse
     // state, so a folded-away anchor still has a well-defined position.
     let mut rank = vec![0usize; paths.len()];
-    for (r, row) in build_tree_from_paths(paths, &HashSet::new()).iter().enumerate() {
+    for (r, row) in build_tree_from_paths(paths, &HashSet::new())
+        .iter()
+        .enumerate()
+    {
         if let TreeRow::File { index, .. } = row {
             rank[*index] = r;
         }
@@ -285,7 +300,9 @@ fn next_pending_index(
     let mut after: Option<(usize, usize)> = None; // (rank, tree_pos): smallest rank after anchor
     let mut before: Option<(usize, usize)> = None; // (rank, tree_pos): largest rank before anchor
     for (ti, row) in tree.iter().enumerate() {
-        let TreeRow::File { index, .. } = row else { continue };
+        let TreeRow::File { index, .. } = row else {
+            continue;
+        };
         if done[*index] {
             continue;
         }
@@ -312,7 +329,11 @@ fn next_pending_index(
             }
         }
     }
-    let (ahead, behind) = if direction < 0 { (before, after) } else { (after, before) };
+    let (ahead, behind) = if direction < 0 {
+        (before, after)
+    } else {
+        (after, before)
+    };
     if let Some((_, ti)) = ahead {
         return Some(ti);
     }
@@ -331,7 +352,10 @@ mod tests {
     fn files(paths: &[(&str, bool)]) -> Vec<FileEntry> {
         paths
             .iter()
-            .map(|(p, v)| FileEntry { path: p.to_string(), viewed: *v })
+            .map(|(p, v)| FileEntry {
+                path: p.to_string(),
+                viewed: *v,
+            })
             .collect()
     }
 
@@ -355,7 +379,10 @@ mod tests {
         rebuild_edits(&mut st);
 
         assert_eq!(fold_staged_dirs(&mut st), 1);
-        assert!(st.edit_collapsed.contains("docs"), "everything in it is staged");
+        assert!(
+            st.edit_collapsed.contains("docs"),
+            "everything in it is staged"
+        );
         assert!(!st.edit_collapsed.contains("src"), "b.rs is still unstaged");
 
         // Folding again finds nothing new rather than counting the same one twice.
@@ -375,7 +402,10 @@ mod tests {
         rebuild_edits(&mut st);
 
         assert_eq!(fold_staged_dirs(&mut st), 0);
-        assert!(next_unstaged_index(&st, None, 1).is_some(), "it is still to do");
+        assert!(
+            next_unstaged_index(&st, None, 1).is_some(),
+            "it is still to do"
+        );
     }
 
     #[test]
@@ -430,7 +460,12 @@ mod tests {
         ] {
             assert!(is_test_path(path), "{path}");
         }
-        for path in ["backend/dashdoc/tests/factories.py", "backend/latest_tests.py", "backend/e2e/e2e_tests_views.py", "frontend/src/testing.ts"] {
+        for path in [
+            "backend/dashdoc/tests/factories.py",
+            "backend/latest_tests.py",
+            "backend/e2e/e2e_tests_views.py",
+            "frontend/src/testing.ts",
+        ] {
             assert!(!is_test_path(path), "{path}");
         }
     }
@@ -438,7 +473,11 @@ mod tests {
     #[test]
     fn hidden_tests_leave_the_tree_and_the_fold() {
         let mut st = State::default();
-        st.files = files(&[("app/models.py", false), ("app/tests_models.py", false), ("tests/tests_x.py", false)]);
+        st.files = files(&[
+            ("app/models.py", false),
+            ("app/tests_models.py", false),
+            ("tests/tests_x.py", false),
+        ]);
         st.hide_tests = true;
         rebuild(&mut st);
         let names: Vec<String> = st
@@ -452,12 +491,19 @@ mod tests {
         assert_eq!(names, ["app/", "app/models.py"]);
         st.files[0].viewed = true;
         fold_viewed_dirs(&mut st);
-        assert!(st.collapsed_dirs.contains("app"), "the hidden test does not keep app open");
+        assert!(
+            st.collapsed_dirs.contains("app"),
+            "the hidden test does not keep app open"
+        );
     }
 
     #[test]
     fn groups_dirs_before_files_sorted() {
-        let f = files(&[("src/z.py", false), ("src/a.py", false), ("readme.md", false)]);
+        let f = files(&[
+            ("src/z.py", false),
+            ("src/a.py", false),
+            ("readme.md", false),
+        ]);
         let tree = build_tree(&f, &HashSet::new());
         // src (dir) before readme.md (file)
         assert!(matches!(&tree[0], TreeRow::Dir { name, .. } if name == "src"));
@@ -505,7 +551,9 @@ mod tests {
         st.files = files(&[("a.py", true), ("b.py", false)]);
         rebuild(&mut st);
         let ti = first_unviewed_index(&st).unwrap();
-        assert!(matches!(&st.tree[ti], TreeRow::File { index, .. } if st.files[*index].path == "b.py"));
+        assert!(
+            matches!(&st.tree[ti], TreeRow::File { index, .. } if st.files[*index].path == "b.py")
+        );
     }
 
     /// Given a display order a,b,c,d,e, an anchor of `c` should jump to the first

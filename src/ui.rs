@@ -10,12 +10,12 @@ use ratatui::Frame;
 
 use crate::markdown::{format_pr_details, wrap_styled};
 use crate::models::{
-    ArchiveBatch, CodePane, CommitKind, DiffView, Focus, LineInfo, ModalText, Overlay, PendingComment, ReviewThread, StageState, State,
-    TextSelect, TreeRow, SUBMIT_CHOICES,
+    ArchiveBatch, CodePane, CommitKind, DiffView, Focus, LineInfo, ModalText, Overlay,
+    PendingComment, ReviewThread, StageState, State, TextSelect, TreeRow, SUBMIT_CHOICES,
 };
 use crate::navigation::{
-    current_hunk_range, diff_path, focused_stop, hunk_for_comment, is_local_diff,
-    source_maps, stage_state, stop_reveal, thread_anchor, Stop,
+    current_hunk_range, diff_path, focused_stop, hunk_for_comment, is_local_diff, source_maps,
+    stage_state, stop_reveal, thread_anchor, Stop,
 };
 use crate::syntax::{Painted, StyledLine};
 use crate::textbuffer;
@@ -48,8 +48,12 @@ pub fn compute_layout(area: Rect, st: &State) -> (PaneRects, Rect, Rect) {
 }
 
 pub fn compute_layout_at(area: Rect, focus: Focus, split: bool) -> (PaneRects, Rect, Rect) {
-    let root = Layout::vertical([Constraint::Min(0), Constraint::Length(1), Constraint::Length(1)])
-        .split(area);
+    let root = Layout::vertical([
+        Constraint::Min(0),
+        Constraint::Length(1),
+        Constraint::Length(1),
+    ])
+    .split(area);
     let (body, status, help) = (root[0], root[1], root[2]);
     // Two diff columns need the room: shrink the left panes while one is shown.
     let left_w = if split {
@@ -71,7 +75,13 @@ pub fn compute_layout_at(area: Rect, focus: Focus, split: bool) -> (PaneRects, R
     };
     let small = [6u16, 5, 5, 4, 4];
     let constraints: Vec<Constraint> = (0..5)
-        .map(|i| if i == expanded { Constraint::Min(3) } else { Constraint::Length(small[i]) })
+        .map(|i| {
+            if i == expanded {
+                Constraint::Min(3)
+            } else {
+                Constraint::Length(small[i])
+            }
+        })
         .collect();
     let rows = Layout::vertical(constraints).split(left);
     (
@@ -114,7 +124,12 @@ const REVEAL_TRIES: usize = 6;
 /// `lo`, so a stop taller than the pane starts at the top, unless `tail` asks
 /// for its bottom. `None` ends the retry: the stop is on screen, or the scroll
 /// cannot move any further.
-fn reveal_again(scroll: usize, (lo, hi): (usize, usize), drawn: usize, tail: bool) -> Option<usize> {
+fn reveal_again(
+    scroll: usize,
+    (lo, hi): (usize, usize),
+    drawn: usize,
+    tail: bool,
+) -> Option<usize> {
     if drawn >= hi {
         return None;
     }
@@ -130,7 +145,9 @@ fn shows_stop(st: &State) -> bool {
 
 /// The scroll a stop starts its reveal from: the draw itself moves it on.
 fn reveal_start(scroll: usize, target: Option<(usize, usize)>, len: usize) -> usize {
-    target.map_or(scroll, |(lo, _)| scroll.min(lo)).min(len.saturating_sub(1))
+    target
+        .map_or(scroll, |(lo, _)| scroll.min(lo))
+        .min(len.saturating_sub(1))
 }
 
 /// True while a PR checkout is in flight (worktree fetch + active load), so the
@@ -140,10 +157,21 @@ fn is_loading(st: &State) -> bool {
 }
 
 fn block(title: &str, focused: bool, busy: bool) -> Block<'static> {
-    let bs = if focused { theme::border_focused() } else { theme::border_dim() };
-    let ts = if focused { theme::border_focused() } else { theme::title() };
+    let bs = if focused {
+        theme::border_focused()
+    } else {
+        theme::border_dim()
+    };
+    let ts = if focused {
+        theme::border_focused()
+    } else {
+        theme::title()
+    };
     let label = format!(" {title}{} ", if busy { " ⏳" } else { "" });
-    Block::default().borders(Borders::ALL).border_style(bs).title(Span::styled(label, ts))
+    Block::default()
+        .borders(Borders::ALL)
+        .border_style(bs)
+        .title(Span::styled(label, ts))
 }
 
 fn pad(s: &str, w: usize) -> String {
@@ -183,7 +211,10 @@ fn wrap_styled_hard(spans: &[(Style, String)], width: usize) -> Vec<Vec<(Style, 
             col += piece.chars().count();
             match rows.last_mut().expect("one row is always open").last_mut() {
                 Some((s, t)) if s == style => t.push_str(&piece),
-                _ => rows.last_mut().expect("one row is always open").push((*style, piece)),
+                _ => rows
+                    .last_mut()
+                    .expect("one row is always open")
+                    .push((*style, piece)),
             }
         }
     }
@@ -193,7 +224,9 @@ fn wrap_styled_hard(spans: &[(Style, String)], width: usize) -> Vec<Vec<(Style, 
 /// Hard-wrap a code row so the continuation rows hang under the code, past the
 /// `+`/`-`/` ` marker column. A drag over the code column then copies no marker.
 fn wrap_code(spans: &[(Style, String)], width: usize) -> Vec<Vec<(Style, String)>> {
-    let Some((style, first)) = spans.first() else { return wrap_styled_hard(spans, width) };
+    let Some((style, first)) = spans.first() else {
+        return wrap_styled_hard(spans, width);
+    };
     let mut chars = first.chars();
     let marker = match chars.next() {
         Some(c @ ('+' | '-' | ' ')) if width > 1 => c,
@@ -203,7 +236,11 @@ fn wrap_code(spans: &[(Style, String)], width: usize) -> Vec<Vec<(Style, String)
     rest.extend(spans[1..].iter().cloned());
     let mut rows = wrap_styled_hard(&rest, width - 1);
     for (k, row) in rows.iter_mut().enumerate() {
-        let lead = if k == 0 { (*style, marker.to_string()) } else { (Style::default(), " ".to_string()) };
+        let lead = if k == 0 {
+            (*style, marker.to_string())
+        } else {
+            (Style::default(), " ".to_string())
+        };
         row.insert(0, lead);
     }
     rows
@@ -214,7 +251,10 @@ fn wrap_code(spans: &[(Style, String)], width: usize) -> Vec<Vec<(Style, String)
 fn code_spans(line: &str, hl: Option<&StyledLine>, current: bool) -> Vec<(Style, String)> {
     let kind = theme::classify_diff_line(line);
     if !matches!(kind, DiffKind::Add | DiffKind::Del | DiffKind::Context) {
-        return vec![(theme::diff_line_style(line, false), line.replace('\t', "    "))];
+        return vec![(
+            theme::diff_line_style(line, false),
+            line.replace('\t', "    "),
+        )];
     }
     let (marker, rest) = match line.chars().next() {
         Some(c @ ('+' | '-' | ' ')) => (c, &line[1..]),
@@ -224,7 +264,10 @@ fn code_spans(line: &str, hl: Option<&StyledLine>, current: bool) -> Vec<(Style,
     match hl {
         Some(h) if !h.is_empty() => {
             let p = theme::palette();
-            out.extend(h.iter().map(|(token, text)| (p.token(*token), text.clone())));
+            out.extend(
+                h.iter()
+                    .map(|(token, text)| (p.token(*token), text.clone())),
+            );
         }
         _ => out.push((Style::default(), rest.replace('\t', "    "))),
     }
@@ -247,13 +290,24 @@ struct DiffRow<'a> {
 /// Emit the display rows of one diff line: the marker column, the line-number
 /// gutter, then the code wrapped to `tw`. The background carries the `+`/`-`
 /// meaning, so the code keeps its syntax colors.
-fn push_diff_rows(out: &mut Vec<Line<'static>>, vh: usize, row: &DiffRow, nw: usize, tw: usize, with_marker: bool) {
+fn push_diff_rows(
+    out: &mut Vec<Line<'static>>,
+    vh: usize,
+    row: &DiffRow,
+    nw: usize,
+    tw: usize,
+    with_marker: bool,
+) {
     let kind = theme::classify_diff_line(row.line);
     let bg = match row.seen {
         true => theme::diff_seen_row_style(kind, row.current),
         false => theme::diff_row_style(kind, row.current),
     };
-    let text_style = if row.selected { bg.patch(theme::picked()) } else { bg };
+    let text_style = if row.selected {
+        bg.patch(theme::picked())
+    } else {
+        bg
+    };
     let spans = if row.local_del {
         vec![(theme::local_del(), row.line.replace('\t', "    "))]
     } else {
@@ -268,7 +322,11 @@ fn push_diff_rows(out: &mut Vec<Line<'static>>, vh: usize, row: &DiffRow, nw: us
     } else {
         (" ", Style::default())
     };
-    let num_style = if row.local_del { theme::local_marker() } else { theme::diff_number_style(kind, row.current) };
+    let num_style = if row.local_del {
+        theme::local_marker()
+    } else {
+        theme::diff_number_style(kind, row.current)
+    };
     let g = gutter(row.nos, nw);
     let gw = g.chars().count();
     for (k, chunk) in wrap_code(&spans, tw.max(1)).into_iter().enumerate() {
@@ -277,9 +335,15 @@ fn push_diff_rows(out: &mut Vec<Line<'static>>, vh: usize, row: &DiffRow, nw: us
         }
         let mut parts: Vec<Span<'static>> = Vec::new();
         if with_marker {
-            parts.push(Span::styled(if k == 0 { marker } else { " " }, m_style.patch(bg)));
+            parts.push(Span::styled(
+                if k == 0 { marker } else { " " },
+                m_style.patch(bg),
+            ));
         }
-        parts.push(Span::styled(if k == 0 { g.clone() } else { " ".repeat(gw) }, num_style.patch(bg)));
+        parts.push(Span::styled(
+            if k == 0 { g.clone() } else { " ".repeat(gw) },
+            num_style.patch(bg),
+        ));
         let mut used = 0usize;
         for (style, text) in chunk {
             used += text.chars().count();
@@ -295,7 +359,10 @@ fn push_diff_rows(out: &mut Vec<Line<'static>>, vh: usize, row: &DiffRow, nw: us
 /// Columns one line number takes in a diff gutter, from the file's largest one.
 fn num_width(info: Option<&Vec<LineInfo>>) -> usize {
     let max = info.map_or(0, |inf| {
-        inf.iter().map(|&(o, n)| o.unwrap_or(0).max(n.unwrap_or(0))).max().unwrap_or(0)
+        inf.iter()
+            .map(|&(o, n)| o.unwrap_or(0).max(n.unwrap_or(0)))
+            .max()
+            .unwrap_or(0)
     });
     max.to_string().len().max(3)
 }
@@ -330,7 +397,14 @@ fn fit_num_width(w: usize, columns: usize, text_w: usize, keep: usize) -> usize 
 /// Shared tree/list renderer: given one `(text, base_style)` per row, handle
 /// the scroll window and the selection pastille. Used by the Files and
 /// Pending-edits panes.
-fn render_rows(f: &mut Frame, inner: Rect, rows: &[(String, Style)], sel_idx: usize, offset: &mut usize, focused: bool) {
+fn render_rows(
+    f: &mut Frame,
+    inner: Rect,
+    rows: &[(String, Style)],
+    sel_idx: usize,
+    offset: &mut usize,
+    focused: bool,
+) {
     let (vh, iw) = (inner.height as usize, inner.width as usize);
     *offset = clamp_view(sel_idx, *offset, vh, rows.len());
     let mut lines = Vec::new();
@@ -363,7 +437,11 @@ fn wrap_indented(prefix: &str, body: &str, width: usize) -> Vec<String> {
             cur = lines.pop().unwrap_or_default(); // keep the tail to append onto
             continue;
         }
-        let would = if cur.is_empty() { cur_len(word) } else { cur_len(&cur) + 1 + cur_len(word) };
+        let would = if cur.is_empty() {
+            cur_len(word)
+        } else {
+            cur_len(&cur) + 1 + cur_len(word)
+        };
         if would > avail && !cur.is_empty() {
             lines.push(std::mem::take(&mut cur));
         }
@@ -379,7 +457,13 @@ fn wrap_indented(prefix: &str, body: &str, width: usize) -> Vec<String> {
     lines
         .into_iter()
         .enumerate()
-        .map(|(i, l)| if i == 0 { format!("{prefix}{l}") } else { format!("{indent}{l}") })
+        .map(|(i, l)| {
+            if i == 0 {
+                format!("{prefix}{l}")
+            } else {
+                format!("{indent}{l}")
+            }
+        })
         .collect()
 }
 
@@ -409,7 +493,11 @@ fn render_line_list(
 /// highlight — lazygit-style), otherwise the item's base style.
 fn list_row(selected: bool, text: &str, base: Style, iw: usize) -> Line<'static> {
     let mark = if selected { "▌" } else { " " };
-    let style = if selected { base.add_modifier(Modifier::BOLD) } else { base };
+    let style = if selected {
+        base.add_modifier(Modifier::BOLD)
+    } else {
+        base
+    };
     Line::from(vec![
         Span::styled(mark.to_string(), theme::sel_marker()),
         Span::styled(pad(text, iw.saturating_sub(1)), style),
@@ -456,15 +544,26 @@ pub fn render(f: &mut Frame, st: &mut State) {
     }
     snapshot_code_panes(f, st);
 
-    let status = if st.status.is_empty() { "Ready." } else { &st.status };
-    f.render_widget(Paragraph::new(status.to_string()).style(theme::status()), status_area);
-    f.render_widget(Paragraph::new(shortcuts_for(st)).style(theme::keys()), help_area);
+    let status = if st.status.is_empty() {
+        "Ready."
+    } else {
+        &st.status
+    };
+    f.render_widget(
+        Paragraph::new(status.to_string()).style(theme::status()),
+        status_area,
+    );
+    f.render_widget(
+        Paragraph::new(shortcuts_for(st)).style(theme::keys()),
+        help_area,
+    );
 
     st.modal_text = render_overlay(f, st);
 }
 
 fn shortcuts_for(st: &State) -> String {
-    let common = "g: open web · D: deep review · L: test locally · w: terminal · R: refresh · q: quit";
+    let common =
+        "g: open web · D: deep review · L: test locally · w: terminal · R: refresh · q: quit";
     match st.focus {
         Focus::Prs => format!("Enter: open (worktree) · o: open PR/branch · C: checkout local · {common}"),
         Focus::Commits => format!("Space: toggle · a: all/none · Enter: apply range · {common}"),
@@ -495,15 +594,29 @@ fn render_prs(f: &mut Frame, st: &mut State, area: Rect) {
             continue;
         }
         let pr = &st.prs[idx];
-        let active = st.active_pr.as_ref().map_or(false, |a| a.number == pr.number);
+        let active = st
+            .active_pr
+            .as_ref()
+            .map_or(false, |a| a.number == pr.number);
         let selected = idx == st.pr_idx && focused;
         let marker = if active { "● " } else { "  " };
-        let prefix = if pr.is_branch() { marker.to_string() } else { format!("{marker}#{} ", pr.number) };
-        let mut base = if active { theme::active_pr() } else { Style::default() };
+        let prefix = if pr.is_branch() {
+            marker.to_string()
+        } else {
+            format!("{marker}#{} ", pr.number)
+        };
+        let mut base = if active {
+            theme::active_pr()
+        } else {
+            Style::default()
+        };
         if selected {
             base = base.add_modifier(Modifier::BOLD);
         }
-        for (li, line) in wrap_indented(&prefix, &pr.title, tw).into_iter().enumerate() {
+        for (li, line) in wrap_indented(&prefix, &pr.title, tw)
+            .into_iter()
+            .enumerate()
+        {
             let first = li == 0;
             if selected && first {
                 sel_line = rows.len();
@@ -522,7 +635,11 @@ fn render_commits(f: &mut Frame, st: &mut State, area: Rect) {
     let title = if st.commits.is_empty() {
         "[2] Commits".to_string()
     } else {
-        format!("[2] Commits ({}/{})", st.commit_selected.len(), st.commits.len())
+        format!(
+            "[2] Commits ({}/{})",
+            st.commit_selected.len(),
+            st.commits.len()
+        )
     };
     let busy = st.busy.contains("active") || st.busy.contains("commitdiff");
     let focused = st.focus == Focus::Commits;
@@ -531,7 +648,11 @@ fn render_commits(f: &mut Frame, st: &mut State, area: Rect) {
     f.render_widget(b, area);
     let tw = (inner.width as usize).saturating_sub(1);
     if st.commits.is_empty() {
-        let msg = if is_loading(st) { "Loading…" } else { "No commits" };
+        let msg = if is_loading(st) {
+            "Loading…"
+        } else {
+            "No commits"
+        };
         f.render_widget(Paragraph::new(Line::styled(msg, theme::dim())), inner);
         return;
     }
@@ -541,14 +662,21 @@ fn render_commits(f: &mut Frame, st: &mut State, area: Rect) {
         let checked = st.commit_selected.contains(&c.oid);
         let selected = i == st.commit_idx && focused;
         let prefix = format!("[{}] {} ", if checked { "x" } else { " " }, c.short());
-        let mut base = if c.pushed { Style::default() } else { theme::unpushed_commit() };
+        let mut base = if c.pushed {
+            Style::default()
+        } else {
+            theme::unpushed_commit()
+        };
         if !checked {
             base = base.add_modifier(Modifier::DIM);
         }
         if selected {
             base = base.add_modifier(Modifier::BOLD);
         }
-        for (li, line) in wrap_indented(&prefix, &c.headline, tw).into_iter().enumerate() {
+        for (li, line) in wrap_indented(&prefix, &c.headline, tw)
+            .into_iter()
+            .enumerate()
+        {
             let first = li == 0;
             if selected && first {
                 sel_line = rows.len();
@@ -564,16 +692,27 @@ fn render_commits(f: &mut Frame, st: &mut State, area: Rect) {
 }
 
 fn tests_hidden_note(st: &State) -> &'static str {
-    if st.hide_tests { "  · tests hidden" } else { "" }
+    if st.hide_tests {
+        "  · tests hidden"
+    } else {
+        ""
+    }
 }
 
 fn render_files(f: &mut Frame, st: &mut State, area: Rect) {
     let mut title = "[3] Files".to_string();
     if let Some(pr) = &st.active_pr {
-        let shown: Vec<_> = st.files.iter().filter(|f| !crate::tree::is_hidden(st, &f.path)).collect();
+        let shown: Vec<_> = st
+            .files
+            .iter()
+            .filter(|f| !crate::tree::is_hidden(st, &f.path))
+            .collect();
         let n = shown.iter().filter(|f| f.viewed).count();
         title = format!("[3] Files {}  {}/{} viewed", pr.label(), n, shown.len());
-        let partial = shown.iter().filter(|f| !f.viewed && st.partial_paths.contains(&f.path)).count();
+        let partial = shown
+            .iter()
+            .filter(|f| !f.viewed && st.partial_paths.contains(&f.path))
+            .count();
         if partial > 0 {
             title.push_str(&format!(" · {partial} partly"));
         }
@@ -585,7 +724,11 @@ fn render_files(f: &mut Frame, st: &mut State, area: Rect) {
     f.render_widget(b, area);
     let focused = st.focus == Focus::Files;
     if st.tree.is_empty() {
-        let msg = if is_loading(st) { "Loading…" } else { "No files" };
+        let msg = if is_loading(st) {
+            "Loading…"
+        } else {
+            "No files"
+        };
         f.render_widget(Paragraph::new(Line::styled(msg, theme::dim())), inner);
         return;
     }
@@ -593,8 +736,18 @@ fn render_files(f: &mut Frame, st: &mut State, area: Rect) {
         .tree
         .iter()
         .map(|row| match row {
-            TreeRow::Dir { depth, name, collapsed, .. } => (
-                format!("{}{} {}/", "  ".repeat(*depth), if *collapsed { "▶" } else { "▼" }, name),
+            TreeRow::Dir {
+                depth,
+                name,
+                collapsed,
+                ..
+            } => (
+                format!(
+                    "{}{} {}/",
+                    "  ".repeat(*depth),
+                    if *collapsed { "▶" } else { "▼" },
+                    name
+                ),
                 Style::default().add_modifier(Modifier::BOLD),
             ),
             TreeRow::File { depth, name, index } => {
@@ -611,7 +764,18 @@ fn render_files(f: &mut Frame, st: &mut State, area: Rect) {
                 };
                 let sigil = edit.map(|k| format!(" {}", k.sigil())).unwrap_or_default();
                 (
-                    format!("{}[{}] {}{sigil}", "  ".repeat(*depth), if viewed { "✔" } else if partly { "◐" } else { " " }, name),
+                    format!(
+                        "{}[{}] {}{sigil}",
+                        "  ".repeat(*depth),
+                        if viewed {
+                            "✔"
+                        } else if partly {
+                            "◐"
+                        } else {
+                            " "
+                        },
+                        name
+                    ),
                     base,
                 )
             }
@@ -621,7 +785,11 @@ fn render_files(f: &mut Frame, st: &mut State, area: Rect) {
 }
 
 fn render_edits(f: &mut Frame, st: &mut State, area: Rect) {
-    let shown: Vec<_> = st.edit_files.iter().filter(|e| !crate::tree::is_hidden(st, &e.path)).collect();
+    let shown: Vec<_> = st
+        .edit_files
+        .iter()
+        .filter(|e| !crate::tree::is_hidden(st, &e.path))
+        .collect();
     let staged = shown
         .iter()
         .filter(|e| stage_state(st, &e.path) != StageState::Unstaged)
@@ -629,16 +797,28 @@ fn render_edits(f: &mut Frame, st: &mut State, area: Rect) {
     let title = if st.edit_files.is_empty() {
         "[4] Pending edits".to_string()
     } else if staged > 0 {
-        format!("[4] Pending edits ({}·{staged}✔){}", shown.len(), tests_hidden_note(st))
+        format!(
+            "[4] Pending edits ({}·{staged}✔){}",
+            shown.len(),
+            tests_hidden_note(st)
+        )
     } else {
-        format!("[4] Pending edits ({}){}", shown.len(), tests_hidden_note(st))
+        format!(
+            "[4] Pending edits ({}){}",
+            shown.len(),
+            tests_hidden_note(st)
+        )
     };
     let busy = st.busy.contains("edits") || st.busy.contains("editcommit");
     let b = block(&title, st.focus == Focus::Edits, busy);
     let inner = b.inner(area);
     f.render_widget(b, area);
     if st.edit_files.is_empty() {
-        let msg = if is_loading(st) || st.busy.contains("edits") { "Loading…" } else { "No local changes" };
+        let msg = if is_loading(st) || st.busy.contains("edits") {
+            "Loading…"
+        } else {
+            "No local changes"
+        };
         f.render_widget(Paragraph::new(Line::styled(msg, theme::dim())), inner);
         return;
     }
@@ -647,8 +827,18 @@ fn render_edits(f: &mut Frame, st: &mut State, area: Rect) {
         .edit_tree
         .iter()
         .map(|row| match row {
-            TreeRow::Dir { depth, name, collapsed, .. } => (
-                format!("{}{} {}/", "  ".repeat(*depth), if *collapsed { "▶" } else { "▼" }, name),
+            TreeRow::Dir {
+                depth,
+                name,
+                collapsed,
+                ..
+            } => (
+                format!(
+                    "{}{} {}/",
+                    "  ".repeat(*depth),
+                    if *collapsed { "▶" } else { "▼" },
+                    name
+                ),
                 Style::default().add_modifier(Modifier::BOLD),
             ),
             TreeRow::File { depth, name, index } => {
@@ -689,7 +879,11 @@ fn render_pending(f: &mut Frame, st: &mut State, area: Rect) {
     f.render_widget(b, area);
     let focused = st.focus == Focus::Pending;
     if st.pending.is_empty() {
-        let msg = if is_loading(st) { "Loading…" } else { "No pending comments · H: history" };
+        let msg = if is_loading(st) {
+            "Loading…"
+        } else {
+            "No pending comments · H: history"
+        };
         f.render_widget(Paragraph::new(Line::styled(msg, theme::dim())), inner);
         return;
     }
@@ -733,7 +927,9 @@ fn render_pending(f: &mut Frame, st: &mut State, area: Rect) {
         }
     }
     let sel_row = if focused {
-        rows.iter().position(|(_, _, ci)| *ci == Some(st.pending_idx)).unwrap_or(0)
+        rows.iter()
+            .position(|(_, _, ci)| *ci == Some(st.pending_idx))
+            .unwrap_or(0)
     } else {
         st.pending_offset
     };
@@ -775,7 +971,14 @@ impl SbsCell {
     }
 
     /// One plain-text column, in a single style (a local worktree edit).
-    fn plain(gutter: String, text: &str, width: usize, style: Style, marker: &'static str, m_style: Style) -> Self {
+    fn plain(
+        gutter: String,
+        text: &str,
+        width: usize,
+        style: Style,
+        marker: &'static str,
+        m_style: Style,
+    ) -> Self {
         SbsCell {
             gutter,
             num_style: m_style,
@@ -789,11 +992,21 @@ impl SbsCell {
 
 /// Push one side-by-side row, wrapping both columns and keeping them aligned:
 /// the shorter column pads out to the taller one's height.
-fn push_sbs_row(out: &mut Vec<Line<'static>>, vh: usize, w: (usize, usize), l: SbsCell, r: SbsCell) {
+fn push_sbs_row(
+    out: &mut Vec<Line<'static>>,
+    vh: usize,
+    w: (usize, usize),
+    l: SbsCell,
+    r: SbsCell,
+) {
     let blank = " ".repeat(l.gutter.chars().count());
     let cell = |k: usize, c: &SbsCell, width: usize, parts: &mut Vec<Span<'static>>| {
         parts.push(Span::styled(if k == 0 { c.marker } else { " " }, c.m_style));
-        let g = if k == 0 { c.gutter.clone() } else { blank.clone() };
+        let g = if k == 0 {
+            c.gutter.clone()
+        } else {
+            blank.clone()
+        };
         parts.push(Span::styled(g, c.num_style));
         let mut used = 0usize;
         for (style, text) in c.rows.get(k).into_iter().flatten() {
@@ -817,7 +1030,14 @@ fn push_sbs_row(out: &mut Vec<Line<'static>>, vh: usize, w: (usize, usize), l: S
 }
 
 /// Push a row that spans both columns: a file or `@@` header.
-fn push_sbs_wide(out: &mut Vec<Line<'static>>, vh: usize, ln: &str, iw: usize, gw: usize, nw: usize) {
+fn push_sbs_wide(
+    out: &mut Vec<Line<'static>>,
+    vh: usize,
+    ln: &str,
+    iw: usize,
+    gw: usize,
+    nw: usize,
+) {
     let style = theme::diff_line_style(ln, false);
     let tw = iw.saturating_sub(1 + gw);
     for chunk in wrap_hard(&ln.replace('\t', "    "), tw.max(1)) {
@@ -856,7 +1076,7 @@ fn render_sbs_diff(f: &mut Frame, st: &mut State, inner: Rect, path: &str) {
         st.diff_scroll = 0;
         st.diff_reveal_pending = false;
         st.diff_reveal_tail = false;
-    st.diff_reveal_tail = false;
+        st.diff_reveal_tail = false;
         let msg = Line::styled("(no diff — binary, removed, or too large)", theme::dim());
         f.render_widget(Paragraph::new(msg), inner);
         return;
@@ -867,7 +1087,11 @@ fn render_sbs_diff(f: &mut Frame, st: &mut State, inner: Rect, path: &str) {
     let row_by_line = crate::diff::sbs_row_by_line(&rows, n_lines);
 
     let stop_shown = shows_stop(st);
-    let sel = if stop_shown && !st.comment_mode { focused_stop(st) } else { None };
+    let sel = if stop_shown && !st.comment_mode {
+        focused_stop(st)
+    } else {
+        None
+    };
     let on_comment = matches!(sel, Some(Stop::Pending(_) | Stop::Thread(_)));
     let cur_hr = match stop_shown && !on_comment {
         true => current_hunk_range(st, path),
@@ -898,10 +1122,18 @@ fn render_sbs_diff(f: &mut Frame, st: &mut State, inner: Rect, path: &str) {
         (1usize, 0usize) // empty
     };
 
-    let pending_here: Vec<(usize, &PendingComment)> =
-        st.pending.iter().enumerate().filter(|(_, c)| c.path == path).collect();
-    let threads_here: Vec<(usize, &ReviewThread)> =
-        st.threads.iter().enumerate().filter(|(_, t)| t.path == path).collect();
+    let pending_here: Vec<(usize, &PendingComment)> = st
+        .pending
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.path == path)
+        .collect();
+    let threads_here: Vec<(usize, &ReviewThread)> = st
+        .threads
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.path == path)
+        .collect();
     let top = top_threads(st, path);
     let now = now_epoch();
     let info_here = source_maps(st, path).1.get(path);
@@ -909,10 +1141,20 @@ fn render_sbs_diff(f: &mut Frame, st: &mut State, inner: Rect, path: &str) {
     // still carry the scroll on to them.
     let end = target.map_or(scroll, |(_, hi)| hi.max(scroll)) + vh;
     let seen = rows.iter().take(end);
-    let upto = seen.flat_map(|r| [r.left, r.right]).flatten().max().map_or(0, |i| i + 1);
-    let hl = st.highlight.paint(path, diff_lines, info_here, &st.blobs, upto);
+    let upto = seen
+        .flat_map(|r| [r.left, r.right])
+        .flatten()
+        .max()
+        .map_or(0, |i| i + 1);
+    let hl = st
+        .highlight
+        .paint(path, diff_lines, info_here, &st.blobs, upto);
     // The local diff already is the edits, so there is nothing to overlay on it.
-    let overlay = match (is_local_diff(st, path), st.edit_diff_by_file.get(path), st.edit_info_by_file.get(path)) {
+    let overlay = match (
+        is_local_diff(st, path),
+        st.edit_diff_by_file.get(path),
+        st.edit_info_by_file.get(path),
+    ) {
         (false, Some(l), Some(inf)) if !l.is_empty() => Some(crate::diff::local_overlay(l, inf)),
         _ => None,
     };
@@ -927,9 +1169,14 @@ fn render_sbs_diff(f: &mut Frame, st: &mut State, inner: Rect, path: &str) {
 
     let new_side = |i: usize| info_here.and_then(|inf| inf.get(i)).and_then(|&(_, n)| n);
     let cell = |idx: Option<usize>, tw: usize, is_new: bool| -> SbsCell {
-        let Some(i) = idx else { return SbsCell::blank(nw) };
+        let Some(i) = idx else {
+            return SbsCell::blank(nw);
+        };
         let ln = &diff_lines[i];
-        let (old, new) = info_here.and_then(|inf| inf.get(i)).copied().unwrap_or((None, None));
+        let (old, new) = info_here
+            .and_then(|inf| inf.get(i))
+            .copied()
+            .unwrap_or((None, None));
         let current = cur_hr.map_or(false, |(s, e)| s <= i && i < e);
         let selected = sel_lo <= i && i <= sel_hi;
         // Only the new side can hold a line the worktree has since removed.
@@ -958,7 +1205,11 @@ fn render_sbs_diff(f: &mut Frame, st: &mut State, inner: Rect, path: &str) {
             gutter: gutter(&[if is_new { new } else { old }], nw),
             num_style: theme::diff_number_style(kind, current).patch(bg),
             rows: wrap_code(&code_spans(ln, hl.row(i), current), tw.max(1)),
-            row_style: if selected { bg.patch(theme::picked()) } else { bg },
+            row_style: if selected {
+                bg.patch(theme::picked())
+            } else {
+                bg
+            },
             marker: if selected {
                 "▶"
             } else if current {
@@ -997,7 +1248,11 @@ fn render_sbs_diff(f: &mut Frame, st: &mut State, inner: Rect, path: &str) {
         // A thread the diff cannot anchor any more reads at the top of the file.
         if scroll == 0 {
             for (ti, t) in &top {
-                push_rows(&mut out, vh, thread_rows(t, iw, sel == Some(Stop::Thread(*ti)), now));
+                push_rows(
+                    &mut out,
+                    vh,
+                    thread_rows(t, iw, sel == Some(Stop::Thread(*ti)), now),
+                );
             }
         }
         for (r, row) in rows.iter().enumerate().skip(scroll) {
@@ -1009,7 +1264,13 @@ fn render_sbs_diff(f: &mut Frame, st: &mut State, inner: Rect, path: &str) {
             if let (Some(ov), false) = (&overlay, top_done) {
                 if row.right.and_then(new_side).is_some() {
                     for add in &ov.adds_top {
-                        push_sbs_row(&mut out, vh, (ltw, rtw), SbsCell::blank(nw), local_cell(add));
+                        push_sbs_row(
+                            &mut out,
+                            vh,
+                            (ltw, rtw),
+                            SbsCell::blank(nw),
+                            local_cell(add),
+                        );
                     }
                     top_done = true;
                 }
@@ -1029,7 +1290,13 @@ fn render_sbs_diff(f: &mut Frame, st: &mut State, inner: Rect, path: &str) {
             // Local additions inserted after this head line (orange, new side).
             if let (Some(ov), Some(l)) = (&overlay, row.right.and_then(new_side)) {
                 for add in ov.adds_after.get(&l).into_iter().flatten() {
-                    push_sbs_row(&mut out, vh, (ltw, rtw), SbsCell::blank(nw), local_cell(add));
+                    push_sbs_row(
+                        &mut out,
+                        vh,
+                        (ltw, rtw),
+                        SbsCell::blank(nw),
+                        local_cell(add),
+                    );
                 }
             }
             // Comments anchored to either side, spanning both columns.
@@ -1039,31 +1306,48 @@ fn render_sbs_diff(f: &mut Frame, st: &mut State, inner: Rect, path: &str) {
                     continue;
                 }
                 seen = Some(i);
-                let Some(&(old, new)) = info_here.and_then(|inf| inf.get(i)) else { continue };
+                let Some(&(old, new)) = info_here.and_then(|inf| inf.get(i)) else {
+                    continue;
+                };
                 let hit = |line: Option<i64>, side: &str| match side {
                     "LEFT" => old == line,
                     _ => new == line,
                 };
                 for (ci, c) in &pending_here {
                     if hit(Some(c.line), &c.side) {
-                        push_rows(&mut out, vh, pending_rows(c, iw, sel == Some(Stop::Pending(*ci))));
+                        push_rows(
+                            &mut out,
+                            vh,
+                            pending_rows(c, iw, sel == Some(Stop::Pending(*ci))),
+                        );
                     }
                 }
                 for (ti, t) in &threads_here {
                     if t.line.is_some() && hit(t.line, &t.side) {
-                        push_rows(&mut out, vh, thread_rows(t, iw, sel == Some(Stop::Thread(*ti)), now));
+                        push_rows(
+                            &mut out,
+                            vh,
+                            thread_rows(t, iw, sel == Some(Stop::Thread(*ti)), now),
+                        );
                     }
                 }
             }
         }
-        let drawn = if out.len() >= vh { drawn.saturating_sub(1) } else { drawn };
+        let drawn = if out.len() >= vh {
+            drawn.saturating_sub(1)
+        } else {
+            drawn
+        };
         whole = drawn;
         match target.and_then(|t| reveal_again(scroll, t, drawn, st.diff_reveal_tail)) {
             Some(next) => scroll = next,
             None => break,
         }
     }
-    let first_line = |r: usize| rows.get(r).and_then(|r| [r.left, r.right].into_iter().flatten().min());
+    let first_line = |r: usize| {
+        rows.get(r)
+            .and_then(|r| [r.left, r.right].into_iter().flatten().min())
+    };
     st.diff_view = DiffView {
         start_line: first_line(scroll).unwrap_or(0),
         end_line: first_line(whole).unwrap_or(n_lines),
@@ -1085,7 +1369,10 @@ fn add_code_pane(st: &mut State, inner: Rect, x: usize, text_w: usize) {
         ..inner
     };
     if rect.width > 0 && rect.right() <= inner.right() {
-        st.code_panes.push(CodePane { rect, rows: Vec::new() });
+        st.code_panes.push(CodePane {
+            rect,
+            rows: Vec::new(),
+        });
     }
 }
 
@@ -1095,16 +1382,32 @@ fn snapshot_code_panes(f: &mut Frame, st: &mut State) {
     for pane in &mut st.code_panes {
         let r = pane.rect;
         pane.rows = (r.y..r.bottom())
-            .map(|y| (r.x..r.right()).map(|x| buf[(x, y)].symbol().to_string()).collect())
+            .map(|y| {
+                (r.x..r.right())
+                    .map(|x| buf[(x, y)].symbol().to_string())
+                    .collect()
+            })
             .collect();
     }
-    let Some(sel) = st.code_select.filter(|s| s.anchor != s.head) else { return };
-    let Some(pane) = st.code_panes.get(sel.pane) else { return };
-    let (from, to) = if sel.anchor <= sel.head { (sel.anchor, sel.head) } else { (sel.head, sel.anchor) };
+    let Some(sel) = st.code_select.filter(|s| s.anchor != s.head) else {
+        return;
+    };
+    let Some(pane) = st.code_panes.get(sel.pane) else {
+        return;
+    };
+    let (from, to) = if sel.anchor <= sel.head {
+        (sel.anchor, sel.head)
+    } else {
+        (sel.head, sel.anchor)
+    };
     let r = pane.rect;
     for y in from.0..=to.0.min(r.height.saturating_sub(1)) {
         let lo = if y == from.0 { from.1 } else { 0 };
-        let hi = if y == to.0 { to.1 } else { r.width.saturating_sub(1) };
+        let hi = if y == to.0 {
+            to.1
+        } else {
+            r.width.saturating_sub(1)
+        };
         for x in lo..=hi.min(r.width.saturating_sub(1)) {
             let cell = &mut buf[(r.x + x, r.y + y)];
             cell.set_style(theme::selection());
@@ -1118,9 +1421,15 @@ pub fn selected_cells(rows: &[Vec<String>], a: (u16, u16), b: (u16, u16)) -> Str
     let (from, to) = if a <= b { (a, b) } else { (b, a) };
     let mut lines = Vec::new();
     for y in from.0..=to.0 {
-        let Some(row) = rows.get(y as usize) else { break };
+        let Some(row) = rows.get(y as usize) else {
+            break;
+        };
         let lo = if y == from.0 { from.1 as usize } else { 0 };
-        let hi = if y == to.0 { to.1 as usize + 1 } else { row.len() };
+        let hi = if y == to.0 {
+            to.1 as usize + 1
+        } else {
+            row.len()
+        };
         let text: String = row[lo.min(row.len())..hi.min(row.len())].concat();
         lines.push(text.trim_end().to_string());
     }
@@ -1166,7 +1475,11 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
 pub fn format_stamp(at: i64) -> String {
     let (y, m, d) = civil_from_days(at.div_euclid(86_400));
     let secs = at.rem_euclid(86_400);
-    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}", secs / 3600, (secs % 3600) / 60)
+    format!(
+        "{y:04}-{m:02}-{d:02} {:02}:{:02}",
+        secs / 3600,
+        (secs % 3600) / 60
+    )
 }
 
 /// Seconds since the epoch of an ISO-8601 UTC stamp (`2024-05-01T12:34:56Z`).
@@ -1177,13 +1490,18 @@ fn epoch_seconds(iso: &str) -> Option<i64> {
     let (y, m, day) = (next(&mut d)?, next(&mut d)?, next(&mut d)?);
     let mut t = rest.trim_end_matches('Z').split(':');
     let (h, min) = (next(&mut t)?, next(&mut t)?);
-    let s: i64 = t.next().and_then(|v| v.split('.').next()?.parse().ok()).unwrap_or(0);
+    let s: i64 = t
+        .next()
+        .and_then(|v| v.split('.').next()?.parse().ok())
+        .unwrap_or(0);
     Some(days_from_civil(y, m, day) * 86_400 + h * 3600 + min * 60 + s)
 }
 
 /// How old a timestamp is, in one short word.
 pub fn relative_time(iso: &str, now: i64) -> String {
-    let Some(then) = epoch_seconds(iso) else { return String::new() };
+    let Some(then) = epoch_seconds(iso) else {
+        return String::new();
+    };
     let d = (now - then).max(0);
     match d {
         0..=59 => "just now".to_string(),
@@ -1209,9 +1527,16 @@ fn fold_thread<T>(mut rows: Vec<T>, max: usize) -> (Vec<T>, usize) {
 /// One row of an inline note: a marker column carrying the focus, then the text
 /// across the rest of the pane.
 fn note_row(text: &str, iw: usize, style: Style, focused: bool) -> Line<'static> {
-    let style = if focused { style.patch(theme::picked()) } else { style };
-    let (marker, m_style) =
-        if focused { ("▌", style.patch(theme::focus())) } else { (" ", style) };
+    let style = if focused {
+        style.patch(theme::picked())
+    } else {
+        style
+    };
+    let (marker, m_style) = if focused {
+        ("▌", style.patch(theme::focus()))
+    } else {
+        (" ", style)
+    };
     Line::from(vec![
         Span::styled(marker, m_style),
         Span::styled(pad(text, iw.saturating_sub(1)), style),
@@ -1242,7 +1567,10 @@ fn thread_body_rows(body: &str, indent: &str, width: usize) -> Vec<(String, Styl
     wrap_styled(crate::markdown::markdown_lines(body), avail)
         .into_iter()
         .map(|(text, kind)| {
-            (format!("{indent}{}", text.replace('\t', "    ")), theme::thread_body().patch(theme::kind_style(kind)))
+            (
+                format!("{indent}{}", text.replace('\t', "    ")),
+                theme::thread_body().patch(theme::kind_style(kind)),
+            )
         })
         .collect()
 }
@@ -1268,7 +1596,9 @@ fn thread_rows(t: &ReviewThread, iw: usize, focused: bool, now: i64) -> Vec<Line
     if hidden > 0 {
         rows.push((format!("▏  … {hidden} more lines"), theme::thread_header()));
     }
-    rows.iter().map(|(text, style)| note_row(text, iw, *style, focused)).collect()
+    rows.iter()
+        .map(|(text, style)| note_row(text, iw, *style, focused))
+        .collect()
 }
 
 /// What a thread header says about a thread the diff has moved past.
@@ -1306,25 +1636,41 @@ fn top_threads<'a>(st: &'a State, path: &str) -> Vec<(usize, &'a ReviewThread)> 
 }
 
 fn line_seen(st: &State, path: &str, i: usize) -> bool {
-    let key = st.line_keys.get(path).and_then(|ks| ks.get(i)).copied().flatten();
-    key.zip(st.seen_lines.get(path)).is_some_and(|(k, seen)| seen.contains(&k))
+    let key = st
+        .line_keys
+        .get(path)
+        .and_then(|ks| ks.get(i))
+        .copied()
+        .flatten();
+    key.zip(st.seen_lines.get(path))
+        .is_some_and(|(k, seen)| seen.contains(&k))
 }
 
 fn render_diff(f: &mut Frame, st: &mut State, area: Rect) {
     let path = diff_path(st);
     let local = path.as_ref().map_or(false, |p| is_local_diff(st, p));
-    let has_overlay = !local && path.as_ref().map_or(false, |p| st.edit_diff_by_file.contains_key(p));
+    let has_overlay = !local
+        && path
+            .as_ref()
+            .map_or(false, |p| st.edit_diff_by_file.contains_key(p));
     let sbs = st.side_by_side && path.is_some();
     let title = match (&path, local) {
         (Some(p), true) => {
-            format!("[0] Local diff — {p}{}", if sbs { "  · HEAD | worktree" } else { "" })
+            format!(
+                "[0] Local diff — {p}{}",
+                if sbs { "  · HEAD | worktree" } else { "" }
+            )
         }
         (Some(p), false) => {
             let threads = st.threads.iter().filter(|t| &t.path == p).count();
             format!(
                 "[0] Diff — {p}{}{}{}{}",
                 if sbs { "  · old | new" } else { "" },
-                if st.ignore_whitespace { "  · whitespace hidden" } else { "" },
+                if st.ignore_whitespace {
+                    "  · whitespace hidden"
+                } else {
+                    ""
+                },
                 if has_overlay { "  · +local edits" } else { "" },
                 match threads {
                     0 => String::new(),
@@ -1345,13 +1691,20 @@ fn render_diff(f: &mut Frame, st: &mut State, area: Rect) {
     let (vh, iw) = (inner.height as usize, inner.width as usize);
 
     if is_loading(st) && st.diff_by_file.is_empty() {
-        f.render_widget(Paragraph::new(Line::styled("Loading…", theme::dim())), inner);
+        f.render_widget(
+            Paragraph::new(Line::styled("Loading…", theme::dim())),
+            inner,
+        );
         return;
     }
 
     let stop_shown = shows_stop(st);
     // The picker runs inside the selected block, so the block keeps the band.
-    let sel = if stop_shown && !st.comment_mode { focused_stop(st) } else { None };
+    let sel = if stop_shown && !st.comment_mode {
+        focused_stop(st)
+    } else {
+        None
+    };
     let on_comment = matches!(sel, Some(Stop::Pending(_) | Stop::Thread(_)));
     let cur_hr = match stop_shown && !on_comment {
         true => path.as_ref().and_then(|p| current_hunk_range(st, p)),
@@ -1363,15 +1716,23 @@ fn render_diff(f: &mut Frame, st: &mut State, area: Rect) {
     } else if st.comment_mode {
         Some((st.comment_line, st.comment_line + 1))
     } else {
-        path.as_ref().filter(|_| stop_shown).and_then(|p| stop_reveal(st, p))
+        path.as_ref()
+            .filter(|_| stop_shown)
+            .and_then(|p| stop_reveal(st, p))
     };
     // Scroll is by diff-line index; allow reaching the last line (which may wrap
     // into several rows) rather than clamping to len - vh.
-    let n_lines = path.as_ref().and_then(|p| source_maps(st, p).0.get(p)).map_or(0, Vec::len);
+    let n_lines = path
+        .as_ref()
+        .and_then(|p| source_maps(st, p).0.get(p))
+        .map_or(0, Vec::len);
     let mut scroll = reveal_start(st.diff_scroll, target, n_lines);
 
     let empty = Vec::new();
-    let lines_vec = path.as_ref().and_then(|p| source_maps(st, p).0.get(p)).unwrap_or(&empty);
+    let lines_vec = path
+        .as_ref()
+        .and_then(|p| source_maps(st, p).0.get(p))
+        .unwrap_or(&empty);
     let placeholder;
     let diff_lines: &[String] = if lines_vec.is_empty() && path.is_some() {
         placeholder = vec!["(no diff — binary, removed, or too large)".to_string()];
@@ -1390,11 +1751,21 @@ fn render_diff(f: &mut Frame, st: &mut State, area: Rect) {
     // Comments to show inline (matched to the shown diff via info_here).
     let inline_notes = !local;
     let pending_here: Vec<(usize, &PendingComment)> = match &path {
-        Some(p) if inline_notes => st.pending.iter().enumerate().filter(|(_, c)| &c.path == p).collect(),
+        Some(p) if inline_notes => st
+            .pending
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| &c.path == p)
+            .collect(),
         _ => Vec::new(),
     };
     let threads_here: Vec<(usize, &ReviewThread)> = match &path {
-        Some(p) if inline_notes => st.threads.iter().enumerate().filter(|(_, t)| &t.path == p).collect(),
+        Some(p) if inline_notes => st
+            .threads
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| &t.path == p)
+            .collect(),
         _ => Vec::new(),
     };
     let top = match &path {
@@ -1430,7 +1801,9 @@ fn render_diff(f: &mut Frame, st: &mut State, area: Rect) {
     // carry the scroll on to them.
     let upto = target.map_or(scroll, |(_, hi)| hi.max(scroll)) + vh;
     let hl = match &path {
-        Some(p) => st.highlight.paint(p, diff_lines, info_here, &st.blobs, upto),
+        Some(p) => st
+            .highlight
+            .paint(p, diff_lines, info_here, &st.blobs, upto),
         None => Painted::default(),
     };
 
@@ -1440,15 +1813,22 @@ fn render_diff(f: &mut Frame, st: &mut State, area: Rect) {
     let gw = if nw == 0 { 0 } else { 2 * (nw + 1) };
     let blank = gutter(&[None, None], nw);
     let tw = iw.saturating_sub(1 + gw); // text width (1 col for the marker)
-    // Emit local additions (orange, "▎" marker) — as many wrapped rows as fit.
-    // Keep the diff column aligned: real additions/edits get a `+`, a restored
-    // line gets a space so it lines up with the surrounding context. The
-    // worktree has not numbered them yet, so their gutter stays blank.
+                                        // Emit local additions (orange, "▎" marker) — as many wrapped rows as fit.
+                                        // Keep the diff column aligned: real additions/edits get a `+`, a restored
+                                        // line gets a space so it lines up with the surrounding context. The
+                                        // worktree has not numbered them yet, so their gutter stays blank.
     let push_adds = |out: &mut Vec<Line>, adds: &[String]| {
         for add in adds {
-            let prefix = if pr_deleted.contains(add.as_str()) { ' ' } else { '+' };
+            let prefix = if pr_deleted.contains(add.as_str()) {
+                ' '
+            } else {
+                '+'
+            };
             let shown = format!("{prefix}{}", add.replace('\t', "    "));
-            for (k, row) in wrap_code(&[(Style::default(), shown)], tw).into_iter().enumerate() {
+            for (k, row) in wrap_code(&[(Style::default(), shown)], tw)
+                .into_iter()
+                .enumerate()
+            {
                 if out.len() >= vh {
                     return;
                 }
@@ -1472,7 +1852,11 @@ fn render_diff(f: &mut Frame, st: &mut State, area: Rect) {
         // A thread the diff cannot anchor any more reads at the top of the file.
         if i == 0 {
             for (ti, t) in &top {
-                push_rows(&mut out, vh, thread_rows(t, iw, sel == Some(Stop::Thread(*ti)), now));
+                push_rows(
+                    &mut out,
+                    vh,
+                    thread_rows(t, iw, sel == Some(Stop::Thread(*ti)), now),
+                );
             }
         }
         while out.len() < vh && i < diff_lines.len() {
@@ -1495,7 +1879,10 @@ fn render_diff(f: &mut Frame, st: &mut State, area: Rect) {
             }
 
             // Long lines wrap onto continuation rows so nothing is cut off.
-            let nos = info_here.and_then(|info| info.get(i)).copied().unwrap_or((None, None));
+            let nos = info_here
+                .and_then(|info| info.get(i))
+                .copied()
+                .unwrap_or((None, None));
             let row = DiffRow {
                 line: ln,
                 hl: hl.row(i),
@@ -1520,25 +1907,40 @@ fn render_diff(f: &mut Frame, st: &mut State, area: Rect) {
                 };
                 for (ci, c) in &pending_here {
                     if hit(Some(c.line), &c.side) {
-                        push_rows(&mut out, vh, pending_rows(c, iw, sel == Some(Stop::Pending(*ci))));
+                        push_rows(
+                            &mut out,
+                            vh,
+                            pending_rows(c, iw, sel == Some(Stop::Pending(*ci))),
+                        );
                     }
                 }
                 for (ti, t) in &threads_here {
                     if t.line.is_some() && hit(t.line, &t.side) {
-                        push_rows(&mut out, vh, thread_rows(t, iw, sel == Some(Stop::Thread(*ti)), now));
+                        push_rows(
+                            &mut out,
+                            vh,
+                            thread_rows(t, iw, sel == Some(Stop::Thread(*ti)), now),
+                        );
                     }
                 }
             }
             i += 1;
         }
-        let drawn = if out.len() >= vh { i.saturating_sub(1) } else { i };
+        let drawn = if out.len() >= vh {
+            i.saturating_sub(1)
+        } else {
+            i
+        };
         whole = drawn;
         match target.and_then(|t| reveal_again(scroll, t, drawn, st.diff_reveal_tail)) {
             Some(next) => scroll = next,
             None => break,
         }
     }
-    st.diff_view = DiffView { start_line: scroll, end_line: whole };
+    st.diff_view = DiffView {
+        start_line: scroll,
+        end_line: whole,
+    };
     st.diff_scroll = scroll;
     st.diff_reveal_pending = false;
     st.diff_reveal_tail = false;
@@ -1555,16 +1957,24 @@ fn render_pr_details(f: &mut Frame, st: &mut State, area: Rect) {
         let inner = b.inner(area);
         f.render_widget(b, area);
         let out = vec![
-            Line::styled(format!("Last commit by {}, {}", p.author, p.updated_at), theme::dim()),
+            Line::styled(
+                format!("Last commit by {}, {}", p.author, p.updated_at),
+                theme::dim(),
+            ),
             Line::from(""),
-            Line::from("No PR. Enter opens the branch: its commits since the default branch, or the"),
+            Line::from(
+                "No PR. Enter opens the branch: its commits since the default branch, or the",
+            ),
             Line::from("last commits of the default branch itself. Comments stay local."),
         ];
         f.render_widget(Paragraph::new(out), inner);
         return;
     }
     let (title, data) = match pr {
-        Some(p) => (format!("PR #{} · {}", p.number, p.title), st.pr_details.get(&p.number)),
+        Some(p) => (
+            format!("PR #{} · {}", p.number, p.title),
+            st.pr_details.get(&p.number),
+        ),
         None => ("PR details".to_string(), None),
     };
     let busy = matches!(data, Some(None));
@@ -1584,7 +1994,10 @@ fn render_pr_details(f: &mut Frame, st: &mut State, area: Rect) {
                 .collect();
             f.render_widget(Paragraph::new(out), inner);
         }
-        _ => f.render_widget(Paragraph::new(Line::styled("Loading…", theme::dim())), inner),
+        _ => f.render_widget(
+            Paragraph::new(Line::styled("Loading…", theme::dim())),
+            inner,
+        ),
     }
 }
 
@@ -1595,7 +2008,10 @@ fn render_commit_detail(f: &mut Frame, st: &State, area: Rect) {
     let inner = b.inner(area);
     f.render_widget(b, area);
     if st.commits.is_empty() {
-        f.render_widget(Paragraph::new(Line::styled("No commits", theme::dim())), inner);
+        f.render_widget(
+            Paragraph::new(Line::styled("No commits", theme::dim())),
+            inner,
+        );
         return;
     }
     let c = &st.commits[st.commit_idx.min(st.commits.len() - 1)];
@@ -1616,11 +2032,17 @@ fn render_pending_detail(f: &mut Frame, st: &State, area: Rect) {
     f.render_widget(b, area);
     let iw = inner.width as usize;
     if st.pending.is_empty() {
-        f.render_widget(Paragraph::new(Line::styled("No pending comments", theme::dim())), inner);
+        f.render_widget(
+            Paragraph::new(Line::styled("No pending comments", theme::dim())),
+            inner,
+        );
         return;
     }
     let c = &st.pending[st.pending_idx.min(st.pending.len() - 1)];
-    let mut out = vec![Line::styled(format!("{}:{}", c.path, c.line), theme::title())];
+    let mut out = vec![Line::styled(
+        format!("{}:{}", c.path, c.line),
+        theme::title(),
+    )];
     let (hunk_lines, target) = hunk_for_comment(st, c);
     if hunk_lines.is_empty() {
         out.push(Line::styled("(hunk not in current diff)", theme::dim()));
@@ -1645,16 +2067,29 @@ fn render_pending_detail(f: &mut Frame, st: &State, area: Rect) {
 fn centered(area: Rect, w: u16, h: u16) -> Rect {
     let w = w.min(area.width);
     let h = h.min(area.height);
-    Rect { x: area.x + (area.width - w) / 2, y: area.y + (area.height - h) / 2, width: w, height: h }
+    Rect {
+        x: area.x + (area.width - w) / 2,
+        y: area.y + (area.height - h) / 2,
+        width: w,
+        height: h,
+    }
 }
 
 /// The wrapped text of a modal, scrolled to keep the cursor in view, with the
 /// mouse selection highlighted.
-fn draw_text(f: &mut Frame, ta: &textbuffer::TextArea, rect: Rect, sel: Option<TextSelect>, cursor: bool) -> ModalText {
+fn draw_text(
+    f: &mut Frame,
+    ta: &textbuffer::TextArea,
+    rect: Rect,
+    sel: Option<TextSelect>,
+    cursor: bool,
+) -> ModalText {
     let height = rect.height as usize;
     let (visual, cur_vrow, cur_vcol) = textbuffer::wrap(ta, rect.width.max(1) as usize);
     let first = cur_vrow.saturating_sub(height.saturating_sub(1));
-    let range = sel.filter(|s| s.anchor != s.head).map(|s| textbuffer::select_range(s.anchor, s.head));
+    let range = sel
+        .filter(|s| s.anchor != s.head)
+        .map(|s| textbuffer::select_range(s.anchor, s.head));
     let out: Vec<Line> = visual
         .iter()
         .skip(first)
@@ -1666,7 +2101,13 @@ fn draw_text(f: &mut Frame, ta: &textbuffer::TextArea, rect: Rect, sel: Option<T
         let cx = rect.x + (cur_vcol as u16).min(rect.width.saturating_sub(1));
         f.set_cursor_position((cx, rect.y + (cur_vrow - first) as u16));
     }
-    ModalText { x: rect.x, y: rect.y, width: rect.width, height: rect.height, first }
+    ModalText {
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
+        first,
+    }
 }
 
 fn selectable_row(
@@ -1683,19 +2124,43 @@ fn selectable_row(
         .enumerate()
         .map(|(i, ch)| {
             let at = (lrow, start + i);
-            let style = if from <= at && at < to { theme::selection() } else { Style::default() };
+            let style = if from <= at && at < to {
+                theme::selection()
+            } else {
+                Style::default()
+            };
             Span::styled(ch.to_string(), style)
         })
         .collect();
     Line::from(spans)
 }
 
-fn draw_editor(f: &mut Frame, ta: &textbuffer::TextArea, sel: Option<TextSelect>, inner: Rect, help: &str) -> ModalText {
-    let text = draw_text(f, ta, Rect { height: inner.height.saturating_sub(1), ..inner }, sel, true);
+fn draw_editor(
+    f: &mut Frame,
+    ta: &textbuffer::TextArea,
+    sel: Option<TextSelect>,
+    inner: Rect,
+    help: &str,
+) -> ModalText {
+    let text = draw_text(
+        f,
+        ta,
+        Rect {
+            height: inner.height.saturating_sub(1),
+            ..inner
+        },
+        sel,
+        true,
+    );
     let help_y = inner.y + inner.height.saturating_sub(1);
     f.render_widget(
         Paragraph::new(help.to_string()).style(theme::keys()),
-        Rect { x: inner.x, y: help_y, width: inner.width, height: 1 },
+        Rect {
+            x: inner.x,
+            y: help_y,
+            width: inner.width,
+            height: 1,
+        },
     );
     text
 }
@@ -1710,7 +2175,11 @@ fn draw_modal_editor(
     title: &str,
     help: &str,
 ) -> ModalText {
-    let rect = centered(area, 120.min(area.width.saturating_sub(4)), 18.min(area.height.saturating_sub(4)));
+    let rect = centered(
+        area,
+        120.min(area.width.saturating_sub(4)),
+        18.min(area.height.saturating_sub(4)),
+    );
     let b = block(title, true, false);
     let inner = b.inner(rect);
     f.render_widget(Clear, rect);
@@ -1723,9 +2192,24 @@ fn draw_modal_editor(
 /// Tall and wide: hook output is the kind of thing you scroll back through, and
 /// a five-line window turns a stack trace into a puzzle. Red when it failed —
 /// that is the whole signal, since a passing run closes itself.
-fn render_hooks(f: &mut Frame, area: Rect, title: &str, lines: &[String], failed: bool, scroll: usize) {
-    let rect = centered(area, 100.min(area.width.saturating_sub(4)), 26.min(area.height.saturating_sub(2)));
-    let bs = if failed { theme::hook_failed() } else { theme::border_focused() };
+fn render_hooks(
+    f: &mut Frame,
+    area: Rect,
+    title: &str,
+    lines: &[String],
+    failed: bool,
+    scroll: usize,
+) {
+    let rect = centered(
+        area,
+        100.min(area.width.saturating_sub(4)),
+        26.min(area.height.saturating_sub(2)),
+    );
+    let bs = if failed {
+        theme::hook_failed()
+    } else {
+        theme::border_focused()
+    };
     let label = format!(" {title}{} ", if failed { "" } else { " ⏳" });
     let b = Block::default()
         .borders(Borders::ALL)
@@ -1737,36 +2221,68 @@ fn render_hooks(f: &mut Frame, area: Rect, title: &str, lines: &[String], failed
 
     let body_h = inner.height.saturating_sub(1) as usize;
     // Follows the tail while it runs; a failure stops so the error stays put.
-    let start = if failed { scroll.min(lines.len().saturating_sub(1)) } else { lines.len().saturating_sub(body_h) };
+    let start = if failed {
+        scroll.min(lines.len().saturating_sub(1))
+    } else {
+        lines.len().saturating_sub(body_h)
+    };
     let shown: Vec<Line> = lines
         .iter()
         .skip(start)
         .take(body_h)
         .map(|l| Line::from(Span::raw(l.clone())))
         .collect();
-    f.render_widget(Paragraph::new(shown), Rect { height: body_h as u16, ..inner });
+    f.render_widget(
+        Paragraph::new(shown),
+        Rect {
+            height: body_h as u16,
+            ..inner
+        },
+    );
 
-    let help = if failed { "j/k: scroll · Esc: close" } else { "running… · Esc: hide (they carry on)" };
+    let help = if failed {
+        "j/k: scroll · Esc: close"
+    } else {
+        "running… · Esc: hide (they carry on)"
+    };
     let help_y = inner.y + inner.height.saturating_sub(1);
     f.render_widget(
         Paragraph::new(help).style(theme::keys()),
-        Rect { x: inner.x, y: help_y, width: inner.width, height: 1 },
+        Rect {
+            x: inner.x,
+            y: help_y,
+            width: inner.width,
+            height: 1,
+        },
     );
 }
 
 /// The archive modal: the batches on the left, the selected batch's comments
 /// on the right.
 fn render_archive(f: &mut Frame, area: Rect, batches: &[ArchiveBatch], idx: usize, scroll: usize) {
-    let rect = centered(area, 110.min(area.width.saturating_sub(4)), 30.min(area.height.saturating_sub(4)));
+    let rect = centered(
+        area,
+        110.min(area.width.saturating_sub(4)),
+        30.min(area.height.saturating_sub(4)),
+    );
     let b = block("Comment history", true, false);
     let inner = b.inner(rect);
     f.render_widget(Clear, rect);
     f.render_widget(b, rect);
     let body_h = inner.height.saturating_sub(1) as usize;
     let list_w = 34.min(inner.width / 2);
-    let list = Rect { width: list_w, height: body_h as u16, ..inner };
+    let list = Rect {
+        width: list_w,
+        height: body_h as u16,
+        ..inner
+    };
     let detail_x = inner.x + list_w + 1;
-    let detail = Rect { x: detail_x, width: inner.width.saturating_sub(list_w + 1), height: body_h as u16, ..inner };
+    let detail = Rect {
+        x: detail_x,
+        width: inner.width.saturating_sub(list_w + 1),
+        height: body_h as u16,
+        ..inner
+    };
 
     let idx = idx.min(batches.len().saturating_sub(1));
     let first = idx.saturating_sub(body_h.saturating_sub(1));
@@ -1774,14 +2290,23 @@ fn render_archive(f: &mut Frame, area: Rect, batches: &[ArchiveBatch], idx: usiz
     for (i, batch) in batches.iter().enumerate().skip(first).take(body_h) {
         let n = batch.comments.len();
         let text = format!("{} {:<7} {n}", format_stamp(batch.at), batch.kind);
-        let style = if i == idx { theme::selection() } else { archive_kind_style(&batch.kind) };
+        let style = if i == idx {
+            theme::selection()
+        } else {
+            archive_kind_style(&batch.kind)
+        };
         rows.push(Line::styled(pad(&text, list_w as usize), style));
     }
     f.render_widget(Paragraph::new(rows), list);
     for y in inner.y..inner.y + body_h as u16 {
         f.render_widget(
             Paragraph::new(Line::styled("│", theme::dim())),
-            Rect { x: inner.x + list_w, y, width: 1, height: 1 },
+            Rect {
+                x: inner.x + list_w,
+                y,
+                width: 1,
+                height: 1,
+            },
         );
     }
 
@@ -1805,8 +2330,14 @@ fn render_archive(f: &mut Frame, area: Rect, batches: &[ArchiveBatch], idx: usiz
 
     let help_y = inner.y + inner.height.saturating_sub(1);
     f.render_widget(
-        Paragraph::new("j/k: batch · J/K: scroll · Enter: restore to pending · Esc: close").style(theme::keys()),
-        Rect { x: inner.x, y: help_y, width: inner.width, height: 1 },
+        Paragraph::new("j/k: batch · J/K: scroll · Enter: restore to pending · Esc: close")
+            .style(theme::keys()),
+        Rect {
+            x: inner.x,
+            y: help_y,
+            width: inner.width,
+            height: 1,
+        },
     );
 }
 
@@ -1823,7 +2354,14 @@ fn render_overlay(f: &mut Frame, st: &State) -> Option<ModalText> {
     let sel = st.text_select;
     match &st.overlay {
         Overlay::None => None,
-        Overlay::Comment { ta, path, line, side, start_line, .. } => {
+        Overlay::Comment {
+            ta,
+            path,
+            line,
+            side,
+            start_line,
+            ..
+        } => {
             let where_ = match start_line {
                 Some(s) => format!("{path}:{s}-{line}"),
                 None => format!("{path}:{line} ({side})"),
@@ -1831,10 +2369,14 @@ fn render_overlay(f: &mut Frame, st: &State) -> Option<ModalText> {
             Some(draw_modal_editor(f, area, ta, sel, &format!("Comment on {where_}"),
                 "Enter: add · Alt+Enter: newline · Ctrl+S: suggestion · Ctrl+Bksp: del word · Esc: back"))
         }
-        Overlay::Edit { ta, path, line, .. } => {
-            Some(draw_modal_editor(f, area, ta, sel, &format!("Edit comment on {path}:{line}"),
-                "Enter: save · Alt+Enter: newline · Ctrl+S: suggestion · Ctrl+D: delete · Esc: cancel"))
-        }
+        Overlay::Edit { ta, path, line, .. } => Some(draw_modal_editor(
+            f,
+            area,
+            ta,
+            sel,
+            &format!("Edit comment on {path}:{line}"),
+            "Enter: save · Alt+Enter: newline · Ctrl+S: suggestion · Ctrl+D: delete · Esc: cancel",
+        )),
         Overlay::CommitMsg { ta, kind } => {
             let n = st.edit_files.len();
             let what = match kind {
@@ -1842,21 +2384,40 @@ fn render_overlay(f: &mut Frame, st: &State) -> Option<ModalText> {
                 CommitKind::NoVerify => format!("Commit {n} file(s) locally · no hooks"),
                 CommitKind::New => format!("Commit {n} file(s) locally"),
             };
-            Some(draw_modal_editor(f, area, ta, sel, &what,
-                "Enter: commit · Alt+Enter: newline · Ctrl+Bksp: del word · Esc: cancel"))
+            Some(draw_modal_editor(
+                f,
+                area,
+                ta,
+                sel,
+                &what,
+                "Enter: commit · Alt+Enter: newline · Ctrl+Bksp: del word · Esc: cancel",
+            ))
         }
-        Overlay::Hooks { title, lines, failed, scroll } => {
+        Overlay::Hooks {
+            title,
+            lines,
+            failed,
+            scroll,
+        } => {
             render_hooks(f, area, title, lines, *failed, *scroll);
             None
         }
-        Overlay::Ask { ta } => {
-            Some(draw_modal_editor(f, area, ta, sel, "Ask Claude about this hunk",
-                "Enter: launch Claude · Alt+Enter: newline · Ctrl+Bksp: del word · Esc: cancel"))
-        }
-        Overlay::PrNumber { ta } => {
-            Some(draw_modal_editor(f, area, ta, sel, "Open a PR by number or URL, or a branch by name",
-                "Enter: open · Esc: cancel"))
-        }
+        Overlay::Ask { ta } => Some(draw_modal_editor(
+            f,
+            area,
+            ta,
+            sel,
+            "Ask Claude about this hunk",
+            "Enter: launch Claude · Alt+Enter: newline · Ctrl+Bksp: del word · Esc: cancel",
+        )),
+        Overlay::PrNumber { ta } => Some(draw_modal_editor(
+            f,
+            area,
+            ta,
+            sel,
+            "Open a PR by number or URL, or a branch by name",
+            "Enter: open · Esc: cancel",
+        )),
         Overlay::Confirm { prompt, .. } => {
             let w = (prompt.chars().count() as u16 + 6).clamp(30, area.width.saturating_sub(4));
             let rect = centered(area, w, 5);
@@ -1868,36 +2429,87 @@ fn render_overlay(f: &mut Frame, st: &State) -> Option<ModalText> {
             let help_y = inner.y + inner.height.saturating_sub(1);
             f.render_widget(
                 Paragraph::new("y: confirm · any other key: cancel").style(theme::keys()),
-                Rect { x: inner.x, y: help_y, width: inner.width, height: 1 },
+                Rect {
+                    x: inner.x,
+                    y: help_y,
+                    width: inner.width,
+                    height: 1,
+                },
             );
             None
         }
-        Overlay::Archive { batches, idx, scroll } => {
+        Overlay::Archive {
+            batches,
+            idx,
+            scroll,
+        } => {
             render_archive(f, area, batches, *idx, *scroll);
             None
         }
-        Overlay::Review { ta, editing, choice } => {
-            let rect = centered(area, 90.min(area.width.saturating_sub(4)), 22.min(area.height.saturating_sub(4)));
-            let title = format!("Finish review · {} pending comment{}", st.pending.len(), if st.pending.len() == 1 { "" } else { "s" });
+        Overlay::Review {
+            ta,
+            editing,
+            choice,
+        } => {
+            let rect = centered(
+                area,
+                90.min(area.width.saturating_sub(4)),
+                22.min(area.height.saturating_sub(4)),
+            );
+            let title = format!(
+                "Finish review · {} pending comment{}",
+                st.pending.len(),
+                if st.pending.len() == 1 { "" } else { "s" }
+            );
             let b = block(&title, true, false);
             let inner = b.inner(rect);
             f.render_widget(Clear, rect);
             f.render_widget(b, rect);
             let choices_h = SUBMIT_CHOICES.len() as u16;
             let editor_h = inner.height.saturating_sub(choices_h + 2);
-            let text = draw_text(f, ta, Rect { height: editor_h, ..inner }, sel, *editing);
+            let text = draw_text(
+                f,
+                ta,
+                Rect {
+                    height: editor_h,
+                    ..inner
+                },
+                sel,
+                *editing,
+            );
             // divider
             let div_y = inner.y + editor_h;
-            f.render_widget(Paragraph::new(Line::styled("─".repeat(inner.width as usize), theme::dim())),
-                Rect { x: inner.x, y: div_y, width: inner.width, height: 1 });
+            f.render_widget(
+                Paragraph::new(Line::styled("─".repeat(inner.width as usize), theme::dim())),
+                Rect {
+                    x: inner.x,
+                    y: div_y,
+                    width: inner.width,
+                    height: 1,
+                },
+            );
             // choices
             for (i, (_, label)) in SUBMIT_CHOICES.iter().enumerate() {
                 let focused_choice = !*editing && i == *choice;
-                let style = if focused_choice { theme::selection() } else if !*editing { theme::focus() } else { theme::dim() };
+                let style = if focused_choice {
+                    theme::selection()
+                } else if !*editing {
+                    theme::focus()
+                } else {
+                    theme::dim()
+                };
                 let marker = if focused_choice { "▸ " } else { "  " };
                 f.render_widget(
-                    Paragraph::new(Line::styled(pad(&format!("{marker}{label}"), inner.width as usize), style)),
-                    Rect { x: inner.x, y: div_y + 1 + i as u16, width: inner.width, height: 1 },
+                    Paragraph::new(Line::styled(
+                        pad(&format!("{marker}{label}"), inner.width as usize),
+                        style,
+                    )),
+                    Rect {
+                        x: inner.x,
+                        y: div_y + 1 + i as u16,
+                        width: inner.width,
+                        height: 1,
+                    },
                 );
             }
             let help = if *editing {
@@ -1906,8 +2518,15 @@ fn render_overlay(f: &mut Frame, st: &State) -> Option<ModalText> {
                 "j/k: select · Enter: submit · k at top: back · Esc: cancel"
             };
             let help_y = inner.y + inner.height.saturating_sub(1);
-            f.render_widget(Paragraph::new(help.to_string()).style(theme::keys()),
-                Rect { x: inner.x, y: help_y, width: inner.width, height: 1 });
+            f.render_widget(
+                Paragraph::new(help.to_string()).style(theme::keys()),
+                Rect {
+                    x: inner.x,
+                    y: help_y,
+                    width: inner.width,
+                    height: 1,
+                },
+            );
             Some(text)
         }
     }
@@ -1923,10 +2542,22 @@ mod tests {
         assert_eq!(t0, 1_714_564_800);
         assert_eq!(relative_time("2024-05-01T12:00:00Z", t0 + 30), "just now");
         assert_eq!(relative_time("2024-05-01T12:00:00Z", t0 + 5 * 60), "5m ago");
-        assert_eq!(relative_time("2024-05-01T12:00:00Z", t0 + 2 * 3600), "2h ago");
-        assert_eq!(relative_time("2024-05-01T12:00:00Z", t0 + 3 * 86_400), "3d ago");
-        assert_eq!(relative_time("2024-05-01T12:00:00Z", t0 + 70 * 86_400), "2mo ago");
-        assert_eq!(relative_time("2024-05-01T12:00:00Z", t0 + 800 * 86_400), "2y ago");
+        assert_eq!(
+            relative_time("2024-05-01T12:00:00Z", t0 + 2 * 3600),
+            "2h ago"
+        );
+        assert_eq!(
+            relative_time("2024-05-01T12:00:00Z", t0 + 3 * 86_400),
+            "3d ago"
+        );
+        assert_eq!(
+            relative_time("2024-05-01T12:00:00Z", t0 + 70 * 86_400),
+            "2mo ago"
+        );
+        assert_eq!(
+            relative_time("2024-05-01T12:00:00Z", t0 + 800 * 86_400),
+            "2y ago"
+        );
         // A clock that is behind the server does not read as the future.
         assert_eq!(relative_time("2024-05-01T12:00:00Z", t0 - 500), "just now");
         // Fractional seconds and a stamp we cannot read.
@@ -1938,7 +2569,10 @@ mod tests {
     fn an_archive_stamp_reads_as_a_date_and_time() {
         assert_eq!(format_stamp(1_714_564_800), "2024-05-01 12:00");
         assert_eq!(format_stamp(0), "1970-01-01 00:00");
-        assert_eq!(format_stamp(epoch_seconds("2031-12-31T23:59:59Z").unwrap()), "2031-12-31 23:59");
+        assert_eq!(
+            format_stamp(epoch_seconds("2031-12-31T23:59:59Z").unwrap()),
+            "2031-12-31 23:59"
+        );
     }
 
     #[test]
@@ -1975,7 +2609,10 @@ mod tests {
         assert_eq!(out[0], "● #42 alpha");
         assert!(out.len() >= 2);
         for l in &out[1..] {
-            assert!(l.starts_with("      "), "continuation should be indented: {l:?}");
+            assert!(
+                l.starts_with("      "),
+                "continuation should be indented: {l:?}"
+            );
         }
         // Nothing exceeds the width.
         assert!(out.iter().all(|l| l.chars().count() <= 14));
@@ -2020,8 +2657,10 @@ mod tests {
         let s = Style::default();
         for (text, width) in [("abcdefg", 3), ("abc", 3), ("", 5), ("aé😀b", 2)] {
             let rows = wrap_styled_hard(&[(s, text.to_string())], width);
-            let joined: Vec<String> =
-                rows.iter().map(|r| r.iter().map(|(_, t)| t.as_str()).collect()).collect();
+            let joined: Vec<String> = rows
+                .iter()
+                .map(|r| r.iter().map(|(_, t)| t.as_str()).collect())
+                .collect();
             assert_eq!(joined, wrap_hard(text, width), "{text:?} at {width}");
         }
     }
@@ -2029,15 +2668,23 @@ mod tests {
     #[test]
     fn a_wrapped_code_row_hangs_past_the_marker() {
         let rows = wrap_code(&[(Style::default(), "+abcdef".into())], 4);
-        let shown: Vec<String> = rows.iter().map(|r| r.iter().map(|(_, t)| t.as_str()).collect()).collect();
+        let shown: Vec<String> = rows
+            .iter()
+            .map(|r| r.iter().map(|(_, t)| t.as_str()).collect())
+            .collect();
         assert_eq!(shown, ["+abc", " def"]);
-        assert_eq!(wrap_code(&[(Style::default(), "@@ -1 +1 @@".into())], 6).len(), 2);
+        assert_eq!(
+            wrap_code(&[(Style::default(), "@@ -1 +1 @@".into())], 6).len(),
+            2
+        );
     }
 
     #[test]
     fn a_cell_selection_reads_rows_in_order_without_padding() {
-        let rows: Vec<Vec<String>> =
-            ["let a  ", "  b;   "].iter().map(|r| r.chars().map(String::from).collect()).collect();
+        let rows: Vec<Vec<String>> = ["let a  ", "  b;   "]
+            .iter()
+            .map(|r| r.chars().map(String::from).collect())
+            .collect();
         assert_eq!(selected_cells(&rows, (0, 4), (1, 2)), "a\n  b");
         assert_eq!(selected_cells(&rows, (1, 2), (0, 4)), "a\n  b");
         assert_eq!(selected_cells(&rows, (0, 0), (0, 2)), "let");
@@ -2102,8 +2749,26 @@ mod tests {
         use crate::models::{Category, Pr};
         let mut st = State::default();
         st.prs = vec![
-            Pr { number: 3, title: "a".into(), head: "h".into(), author: "me".into(), node_id: String::new(), category: Category::Mine, created_at: String::new(), updated_at: String::new() },
-            Pr { number: 5, title: "b".into(), head: "h".into(), author: "x".into(), node_id: String::new(), category: Category::Review, created_at: String::new(), updated_at: String::new() },
+            Pr {
+                number: 3,
+                title: "a".into(),
+                head: "h".into(),
+                author: "me".into(),
+                node_id: String::new(),
+                category: Category::Mine,
+                created_at: String::new(),
+                updated_at: String::new(),
+            },
+            Pr {
+                number: 5,
+                title: "b".into(),
+                head: "h".into(),
+                author: "x".into(),
+                node_id: String::new(),
+                category: Category::Review,
+                created_at: String::new(),
+                updated_at: String::new(),
+            },
         ];
         let rows = pr_rows(&st);
         assert!(rows[0].0 && rows[0].1.starts_with("My PRs"));

@@ -46,7 +46,11 @@ impl Pr {
 
     /// The name the panes show: `#123`, or the branch.
     pub fn label(&self) -> String {
-        if self.is_branch() { self.head.clone() } else { format!("#{}", self.number) }
+        if self.is_branch() {
+            self.head.clone()
+        } else {
+            format!("#{}", self.number)
+        }
     }
 
     /// A stable, negative stand-in for the PR number of `branch`. The local
@@ -184,8 +188,17 @@ impl ReviewThread {
 /// A tree row for the Files pane.
 #[derive(Clone, Debug)]
 pub enum TreeRow {
-    Dir { depth: usize, name: String, path: String, collapsed: bool },
-    File { depth: usize, name: String, index: usize },
+    Dir {
+        depth: usize,
+        name: String,
+        path: String,
+        collapsed: bool,
+    },
+    File {
+        depth: usize,
+        name: String,
+        index: usize,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -198,7 +211,13 @@ pub enum Focus {
 }
 
 /// Tab-cycle order (matches top-to-bottom pane layout).
-pub const FOCUS_ORDER: [Focus; 5] = [Focus::Prs, Focus::Commits, Focus::Files, Focus::Edits, Focus::Pending];
+pub const FOCUS_ORDER: [Focus; 5] = [
+    Focus::Prs,
+    Focus::Commits,
+    Focus::Files,
+    Focus::Edits,
+    Focus::Pending,
+];
 
 impl Focus {
     pub fn next(self) -> Focus {
@@ -244,26 +263,54 @@ pub enum Overlay {
         start_side: String,
     },
     /// Edit an existing pending comment.
-    Edit { ta: TextArea, comment_id: String, path: String, line: i64 },
+    Edit {
+        ta: TextArea,
+        comment_id: String,
+        path: String,
+        line: i64,
+    },
     /// Finish-review: description editor (top) + event choice (bottom).
-    Review { ta: TextArea, editing: bool, choice: usize },
+    Review {
+        ta: TextArea,
+        editing: bool,
+        choice: usize,
+    },
     /// Commit message for the pending worktree edits (commit + push).
-    CommitMsg { ta: TextArea, kind: CommitKind },
+    CommitMsg {
+        ta: TextArea,
+        kind: CommitKind,
+    },
     /// A commit's hooks, running: their output as it arrives.
     ///
     /// Closes itself when they pass — there is nothing to read in a green run.
     /// A failure keeps it open, in red, holding the output that explains why.
-    Hooks { title: String, lines: Vec<String>, failed: bool, scroll: usize },
+    Hooks {
+        title: String,
+        lines: Vec<String>,
+        failed: bool,
+        scroll: usize,
+    },
     /// Free-text question to launch a Claude session about the selected hunk.
-    Ask { ta: TextArea },
+    Ask {
+        ta: TextArea,
+    },
     /// The number or URL of a PR to open, or the name of a branch, for one
     /// the list does not show.
-    PrNumber { ta: TextArea },
+    PrNumber {
+        ta: TextArea,
+    },
     /// A yes/no confirmation before a destructive action.
-    Confirm { prompt: String, kind: ConfirmKind },
+    Confirm {
+        prompt: String,
+        kind: ConfirmKind,
+    },
     /// The PR's archived comments, newest batch first; Enter puts a batch
     /// back in the pending review.
-    Archive { batches: Vec<ArchiveBatch>, idx: usize, scroll: usize },
+    Archive {
+        batches: Vec<ArchiveBatch>,
+        idx: usize,
+        scroll: usize,
+    },
 }
 
 /// What a commit message overlay will produce.
@@ -303,7 +350,11 @@ pub enum ConfirmKind {
     ///
     /// The patch is built when the question is asked rather than when it is
     /// answered, so what gets reverted is what was on screen.
-    RevertHunk { path: String, patch: String, staged: bool },
+    RevertHunk {
+        path: String,
+        patch: String,
+        staged: bool,
+    },
 }
 
 /// What the last render of the review diff showed.

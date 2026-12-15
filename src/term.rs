@@ -19,7 +19,11 @@ const TIMEOUT: Duration = Duration::from_millis(150);
 /// Call it before the event reader starts: the reply arrives on the same input
 /// queue as the keyboard, and this reads it back itself.
 pub fn background() -> Option<Appearance> {
-    let mut tty = std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty").ok()?;
+    let mut tty = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/tty")
+        .ok()?;
     let fd = tty.as_raw_fd();
     let saved = raw_mode(fd)?;
     tty.write_all(QUERY).ok()?;
@@ -52,7 +56,11 @@ fn restore(fd: RawFd, saved: &libc::termios) {
 }
 
 fn readable(fd: RawFd, timeout: Duration) -> bool {
-    let mut poll = libc::pollfd { fd, events: libc::POLLIN, revents: 0 };
+    let mut poll = libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
     let ms = timeout.as_millis().min(i32::MAX as u128) as i32;
     unsafe { libc::poll(&mut poll, 1, ms) == 1 && poll.revents & libc::POLLIN != 0 }
 }

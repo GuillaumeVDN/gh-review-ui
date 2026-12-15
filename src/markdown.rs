@@ -88,7 +88,11 @@ fn strip_tags(s: &str) -> String {
 /// Flatten inline markdown/HTML to plain text for terminal display.
 pub fn strip_inline_md(s: &str) -> String {
     let s = convert_links(s);
-    let s = s.replace("**", "").replace("__", "").replace('`', "").replace('*', "");
+    let s = s
+        .replace("**", "")
+        .replace("__", "")
+        .replace('`', "")
+        .replace('*', "");
     let s = strip_tags(&s);
     s.chars().filter(|c| !c.is_control()).collect()
 }
@@ -136,7 +140,10 @@ fn isolate_summaries(text: &str) -> String {
 }
 
 fn is_rule(s: &str) -> bool {
-    (s.len() >= 3) && (s.chars().all(|c| c == '-') || s.chars().all(|c| c == '*') || s.chars().all(|c| c == '_'))
+    (s.len() >= 3)
+        && (s.chars().all(|c| c == '-')
+            || s.chars().all(|c| c == '*')
+            || s.chars().all(|c| c == '_'))
 }
 
 /// Turn a markdown/HTML string into `(line, kind)` rows for the terminal.
@@ -217,7 +224,10 @@ fn list_item(s: &str) -> Option<(String, &str)> {
 fn checkbox(body: &str) -> String {
     if let Some(rest) = body.strip_prefix("[ ]") {
         format!("☐{rest}")
-    } else if let Some(rest) = body.strip_prefix("[x]").or_else(|| body.strip_prefix("[X]")) {
+    } else if let Some(rest) = body
+        .strip_prefix("[x]")
+        .or_else(|| body.strip_prefix("[X]"))
+    {
         format!("☑{rest}")
     } else {
         body.to_string()
@@ -267,7 +277,11 @@ pub fn wrap_styled(lines: Vec<(String, Kind)>, width: usize) -> Vec<(String, Kin
     let width = width.max(4);
     let mut out = Vec::new();
     for (text, kind) in lines {
-        if text.is_empty() || kind == Kind::Code || kind == Kind::Rule || text.chars().count() <= width {
+        if text.is_empty()
+            || kind == Kind::Code
+            || kind == Kind::Rule
+            || text.chars().count() <= width
+        {
             out.push((text, kind));
             continue;
         }
@@ -279,7 +293,10 @@ pub fn wrap_styled(lines: Vec<(String, Kind)>, width: usize) -> Vec<(String, Kin
 }
 
 fn jstr(v: &serde_json::Value, key: &str) -> String {
-    v.get(key).and_then(|x| x.as_str()).unwrap_or("").to_string()
+    v.get(key)
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string()
 }
 
 /// Build `(line, kind)` rows for the PR summary from `gh pr view` JSON.
@@ -358,7 +375,10 @@ mod tests {
     #[test]
     fn strip_inline() {
         assert_eq!(strip_inline_md("a **b** c"), "a b c");
-        assert_eq!(strip_inline_md("see [docs](http://x)"), "see docs (http://x)");
+        assert_eq!(
+            strip_inline_md("see [docs](http://x)"),
+            "see docs (http://x)"
+        );
         assert_eq!(strip_inline_md("`code`"), "code");
         assert_eq!(strip_inline_md("![alt](u)"), "[image: alt]");
         assert_eq!(strip_inline_md("x<sub>y</sub>z"), "xyz");
@@ -400,7 +420,10 @@ mod tests {
 
     #[test]
     fn wrap_wraps_plain_not_code() {
-        let input = vec![("x ".repeat(20), Kind::Plain), ("longcode".repeat(5), Kind::Code)];
+        let input = vec![
+            ("x ".repeat(20), Kind::Plain),
+            ("longcode".repeat(5), Kind::Code),
+        ];
         let w = wrap_styled(input, 20);
         assert!(w.iter().filter(|(_, k)| *k == Kind::Plain).count() > 1);
         assert_eq!(w.iter().filter(|(_, k)| *k == Kind::Code).count(), 1);
