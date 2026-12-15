@@ -102,15 +102,11 @@ pub fn parse_diff(raw: &str) -> (HashMap<String, Vec<String>>, HashMap<String, V
 /// `0000000` stands for a side that does not exist, and a diff that carries no
 /// `index` line (a pure rename) names no blob at all.
 pub fn blob_hashes(diff_lines: &[String]) -> Option<(String, String)> {
-    let line = diff_lines
-        .iter()
-        .take_while(|l| !l.starts_with("@@"))
-        .find_map(|l| l.strip_prefix("index "))?;
+    let line = diff_lines.iter().take_while(|l| !l.starts_with("@@")).find_map(|l| l.strip_prefix("index "))?;
     let (old, rest) = line.split_once("..")?;
     let new = rest.split_whitespace().next()?;
     let hash = |h: &str| {
-        let named =
-            h.len() >= 4 && h.chars().all(|c| c.is_ascii_hexdigit()) && h.chars().any(|c| c != '0');
+        let named = h.len() >= 4 && h.chars().all(|c| c.is_ascii_hexdigit()) && h.chars().any(|c| c != '0');
         if named {
             h.to_string()
         } else {
@@ -141,10 +137,7 @@ pub fn classify_edits(raw: &str) -> Vec<EditEntry> {
     let (per_file, _) = parse_diff(raw);
     let mut out: Vec<EditEntry> = per_file
         .iter()
-        .map(|(path, lines)| EditEntry {
-            path: path.clone(),
-            kind: edit_kind(lines),
-        })
+        .map(|(path, lines)| EditEntry { path: path.clone(), kind: edit_kind(lines) })
         .collect();
     out.sort_by(|a, b| a.path.cmp(&b.path));
     out
@@ -184,8 +177,7 @@ pub fn local_overlay(lines: &[String], info: &[LineInfo]) -> LocalOverlay {
             }
             (None, Some(_)) => {
                 // New local content — anchor it after the last head line seen.
-                let content =
-                    strip_diff_marker(lines.get(i).map(String::as_str).unwrap_or("")).to_string();
+                let content = strip_diff_marker(lines.get(i).map(String::as_str).unwrap_or("")).to_string();
                 if last_head == 0 {
                     ov.adds_top.push(content);
                 } else {
@@ -225,11 +217,7 @@ impl SbsRow {
 pub fn side_by_side(lines: &[String]) -> Vec<SbsRow> {
     fn flush(rows: &mut Vec<SbsRow>, dels: &mut Vec<usize>, adds: &mut Vec<usize>) {
         for k in 0..dels.len().max(adds.len()) {
-            rows.push(SbsRow {
-                left: dels.get(k).copied(),
-                right: adds.get(k).copied(),
-                wide: false,
-            });
+            rows.push(SbsRow { left: dels.get(k).copied(), right: adds.get(k).copied(), wide: false });
         }
         dels.clear();
         adds.clear();
@@ -248,11 +236,7 @@ pub fn side_by_side(lines: &[String]) -> Vec<SbsRow> {
         } else {
             flush(&mut rows, &mut dels, &mut adds);
             let context = l.is_empty() || l.starts_with(' ');
-            rows.push(SbsRow {
-                left: Some(i),
-                right: context.then_some(i),
-                wide: !context,
-            });
+            rows.push(SbsRow { left: Some(i), right: context.then_some(i), wide: !context });
         }
     }
     flush(&mut rows, &mut dels, &mut adds);
@@ -299,12 +283,8 @@ pub fn compute_hunks(diff_lines: &[String]) -> Vec<Range> {
 /// The `@@` section (header row included, `[start, end)`) containing diff row
 /// `idx`, or `None` if `idx` sits before the first hunk header.
 fn section_of(lines: &[String], idx: usize) -> Option<Range> {
-    let start = (0..=idx.min(lines.len().saturating_sub(1)))
-        .rev()
-        .find(|&i| lines[i].starts_with("@@"))?;
-    let end = ((start + 1)..lines.len())
-        .find(|&i| lines[i].starts_with("@@"))
-        .unwrap_or(lines.len());
+    let start = (0..=idx.min(lines.len().saturating_sub(1))).rev().find(|&i| lines[i].starts_with("@@"))?;
+    let end = ((start + 1)..lines.len()).find(|&i| lines[i].starts_with("@@")).unwrap_or(lines.len());
     Some((start, end))
 }
 
@@ -347,11 +327,7 @@ pub fn build_hunk_patch(lines: &[String], block: Range, reverse: bool) -> Option
         if !keep {
             continue;
         }
-        let row = if as_context {
-            format!(" {}", &l[1..])
-        } else {
-            l.clone()
-        };
+        let row = if as_context { format!(" {}", &l[1..]) } else { l.clone() };
         if !row.starts_with('+') {
             old_count += 1;
         }
@@ -492,21 +468,11 @@ mod tests {
             Some(("1111111".to_string(), "2222222".to_string()))
         );
         // A new file has no old side, a deleted one no new side.
-        assert_eq!(
-            of(added_file()),
-            Some((String::new(), "e69de29".to_string()))
-        );
-        assert_eq!(
-            of(deleted_file()),
-            Some(("e69de29".to_string(), String::new()))
-        );
+        assert_eq!(of(added_file()), Some((String::new(), "e69de29".to_string())));
+        assert_eq!(of(deleted_file()), Some(("e69de29".to_string(), String::new())));
         // The mode is optional, and full hashes read the same.
-        let no_mode =
-            "diff --git a/f b/f\nindex abc1234..def5678\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-a\n+b\n";
-        assert_eq!(
-            of(no_mode),
-            Some(("abc1234".to_string(), "def5678".to_string()))
-        );
+        let no_mode = "diff --git a/f b/f\nindex abc1234..def5678\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-a\n+b\n";
+        assert_eq!(of(no_mode), Some(("abc1234".to_string(), "def5678".to_string())));
         let full = format!(
             "diff --git a/f b/f\nindex {}..{} 100644\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-a\n+b\n",
             "a".repeat(40),
@@ -517,14 +483,7 @@ mod tests {
         let rename = "diff --git a/old.txt b/new.txt\nsimilarity index 100%\nrename from old.txt\nrename to new.txt\n";
         assert_eq!(of(rename), None);
         // The `index` of a later file never leaks into this one.
-        assert_eq!(
-            blob_hashes(&[
-                "diff --git a/f b/f".to_string(),
-                "@@ -1 +1 @@".to_string(),
-                "index 1..2".to_string()
-            ]),
-            None
-        );
+        assert_eq!(blob_hashes(&["diff --git a/f b/f".to_string(), "@@ -1 +1 @@".to_string(), "index 1..2".to_string()]), None);
     }
 
     #[test]
@@ -542,10 +501,7 @@ mod tests {
         let raw = format!("{}{}{}", added_file(), deleted_file(), modified_file());
         let edits = classify_edits(&raw);
         assert_eq!(
-            edits
-                .iter()
-                .map(|e| (e.path.as_str(), e.kind))
-                .collect::<Vec<_>>(),
+            edits.iter().map(|e| (e.path.as_str(), e.kind)).collect::<Vec<_>>(),
             vec![
                 ("gone.txt", EditKind::Deleted),
                 ("mod.txt", EditKind::Modified),
@@ -603,13 +559,8 @@ mod tests {
                    index 1111111..2222222 100644\n\
                    Binary files a/img.png and b/img.png differ\n";
         let edits = classify_edits(raw);
-        assert_eq!(
-            edits
-                .iter()
-                .map(|e| (e.path.as_str(), e.kind))
-                .collect::<Vec<_>>(),
-            vec![("img.png", EditKind::Modified)]
-        );
+        assert_eq!(edits.iter().map(|e| (e.path.as_str(), e.kind)).collect::<Vec<_>>(),
+                   vec![("img.png", EditKind::Modified)]);
     }
 
     fn two_block_file() -> (Vec<String>, Vec<Range>) {
@@ -663,13 +614,7 @@ mod tests {
         let rows = side_by_side(lines);
         let shown: Vec<(Option<&str>, Option<&str>, bool)> = rows
             .iter()
-            .map(|r| {
-                (
-                    r.left.map(|i| lines[i].as_str()),
-                    r.right.map(|i| lines[i].as_str()),
-                    r.wide,
-                )
-            })
+            .map(|r| (r.left.map(|i| lines[i].as_str()), r.right.map(|i| lines[i].as_str()), r.wide))
             .collect();
         assert_eq!(
             shown,
@@ -696,11 +641,8 @@ mod tests {
         let (files, _) = parse_diff(raw);
         let lines = &files["f"];
         let rows = side_by_side(lines);
-        let pairs: Vec<(Option<usize>, Option<usize>)> = rows
-            .iter()
-            .filter(|r| !r.wide)
-            .map(|r| (r.left, r.right))
-            .collect();
+        let pairs: Vec<(Option<usize>, Option<usize>)> =
+            rows.iter().filter(|r| !r.wide).map(|r| (r.left, r.right)).collect();
         let i = |s: &str| lines.iter().position(|l| l == s).unwrap();
         assert_eq!(
             pairs,
@@ -715,20 +657,16 @@ mod tests {
     #[test]
     fn side_by_side_keeps_an_unpaired_side_alone() {
         let changed = |lines: &[String], rows: Vec<SbsRow>| -> Vec<SbsRow> {
-            let is_change =
-                |i: Option<usize>| i.map_or(false, |i| is_add(&lines[i]) || is_del(&lines[i]));
-            rows.into_iter()
-                .filter(|r| is_change(r.left) || is_change(r.right))
-                .collect()
+            let is_change = |i: Option<usize>| {
+                i.map_or(false, |i| is_add(&lines[i]) || is_del(&lines[i]))
+            };
+            rows.into_iter().filter(|r| is_change(r.left) || is_change(r.right)).collect()
         };
 
         let (files, _) = parse_diff(added_file());
         let adds = changed(&files["new.txt"], side_by_side(&files["new.txt"]));
         assert_eq!(adds.len(), 2);
-        assert!(
-            adds.iter().all(|r| r.left.is_none() && r.right.is_some()),
-            "{adds:?}"
-        );
+        assert!(adds.iter().all(|r| r.left.is_none() && r.right.is_some()), "{adds:?}");
 
         let (files, _) = parse_diff(deleted_file());
         let dels = changed(&files["gone.txt"], side_by_side(&files["gone.txt"]));
@@ -744,10 +682,7 @@ mod tests {
         let by_line = sbs_row_by_line(&rows, lines.len());
         assert_eq!(by_line.len(), lines.len());
         for (i, &r) in by_line.iter().enumerate() {
-            assert!(
-                rows[r].left == Some(i) || rows[r].right == Some(i),
-                "line {i} maps to row {r}"
-            );
+            assert!(rows[r].left == Some(i) || rows[r].right == Some(i), "line {i} maps to row {r}");
         }
     }
 

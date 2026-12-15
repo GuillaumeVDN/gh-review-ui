@@ -10,8 +10,8 @@ use crate::models::{
     State, TreeRow, SUBMIT_CHOICES,
 };
 use crate::navigation::{
-    cur_file_path, current_hunk_range, diff_path, first_change_index, hunk_comment_indices,
-    is_local_diff, line_target, stage_state, Stop,
+    cur_file_path, current_hunk_range, diff_path, first_change_index,
+    hunk_comment_indices, is_local_diff, line_target, stage_state, Stop,
 };
 use crate::textbuffer::TextArea;
 use crate::tree;
@@ -27,14 +27,8 @@ fn set_diff(
     diff: std::collections::HashMap<String, Vec<String>>,
     info: std::collections::HashMap<String, Vec<crate::models::LineInfo>>,
 ) {
-    st.hunks_by_file = diff
-        .iter()
-        .map(|(p, l)| (p.clone(), compute_hunks(l)))
-        .collect();
-    st.line_keys = diff
-        .iter()
-        .map(|(p, l)| (p.clone(), crate::seen::line_keys(l)))
-        .collect();
+    st.hunks_by_file = diff.iter().map(|(p, l)| (p.clone(), compute_hunks(l))).collect();
+    st.line_keys = diff.iter().map(|(p, l)| (p.clone(), crate::seen::line_keys(l))).collect();
     st.partial_paths = crate::seen::partial(&st.line_keys, &st.seen_lines);
     st.diff_by_file = diff;
     st.info_by_file = info;
@@ -64,11 +58,7 @@ fn request_blobs(st: &mut State, tx: &Sender<Job>) {
     if hashes.is_empty() {
         return;
     }
-    let wt = if st.active_worktree.is_empty() {
-        st.repo_root.clone()
-    } else {
-        st.active_worktree.clone()
-    };
+    let wt = if st.active_worktree.is_empty() { st.repo_root.clone() } else { st.active_worktree.clone() };
     submit(st, tx, Job::LoadBlobs { wt, hashes });
 }
 
@@ -107,22 +97,8 @@ pub fn begin_open_pr(st: &mut State, tx: &Sender<Job>, pr: Pr) {
     reset_review_panels(st);
     st.local_mode = false;
     st.status = format!("Opening #{} in a worktree…", pr.number);
-    let (repo_root, owner, name) = (
-        st.repo_root.clone(),
-        st.repo_owner.clone(),
-        st.repo_name.clone(),
-    );
-    submit(
-        st,
-        tx,
-        Job::OpenPr {
-            repo_root,
-            owner,
-            name,
-            number: pr.number,
-            head: pr.head.clone(),
-        },
-    );
+    let (repo_root, owner, name) = (st.repo_root.clone(), st.repo_owner.clone(), st.repo_name.clone());
+    submit(st, tx, Job::OpenPr { repo_root, owner, name, number: pr.number, head: pr.head.clone() });
 }
 
 /// Open the locally checked-out PR in place (main repo, no worktree).
@@ -132,52 +108,22 @@ pub fn begin_open_local_pr(st: &mut State, tx: &Sender<Job>, pr: Pr) {
     st.active_worktree = st.repo_root.clone();
     st.active_pr = Some(pr.clone());
     st.status = format!("Reviewing #{} locally…", pr.number);
-    let (owner, name, login) = (
-        st.repo_owner.clone(),
-        st.repo_name.clone(),
-        st.viewer.clone(),
-    );
+    let (owner, name, login) = (st.repo_owner.clone(), st.repo_name.clone(), st.viewer.clone());
     let wt = st.active_worktree.clone();
     let ignore_ws = st.ignore_whitespace;
-    submit(
-        st,
-        tx,
-        Job::LoadActive {
-            wt,
-            owner,
-            name,
-            login,
-            number: Some(pr.number),
-            local: true,
-            ignore_ws,
-        },
-    );
+    submit(st, tx, Job::LoadActive { wt, owner, name, login, number: Some(pr.number), local: true, ignore_ws });
 }
 
 pub fn confirm_pr_number(st: &mut State, tx: &Sender<Job>) {
-    let Overlay::PrNumber { ta } = &st.overlay else {
-        return;
-    };
+    let Overlay::PrNumber { ta } = &st.overlay else { return };
     let text = ta.text();
     let (number, job) = if let Some(number) = api::parse_pr_number(&text) {
         st.status = format!("Loading #{number}…");
         (number, Job::LoadPr(number))
     } else if let Some(branch) = api::parse_branch_name(&text) {
         st.status = format!("Fetching {branch}…");
-        let (repo_root, owner, name) = (
-            st.repo_root.clone(),
-            st.repo_owner.clone(),
-            st.repo_name.clone(),
-        );
-        (
-            Pr::branch_number(&branch),
-            Job::LoadBranch {
-                repo_root,
-                owner,
-                name,
-                branch,
-            },
-        )
+        let (repo_root, owner, name) = (st.repo_root.clone(), st.repo_owner.clone(), st.repo_name.clone());
+        (Pr::branch_number(&branch), Job::LoadBranch { repo_root, owner, name, branch })
     } else {
         st.status = "Not a PR number, PR URL or branch.".into();
         return;
@@ -200,10 +146,7 @@ fn show_extra_pr(st: &mut State, tx: &Sender<Job>, pr: Pr) {
             st.extra_prs.push(pr.clone());
             st.prs.push(pr.clone());
             branches_last(&mut st.prs);
-            st.prs
-                .iter()
-                .position(|p| p.number == pr.number)
-                .unwrap_or(0)
+            st.prs.iter().position(|p| p.number == pr.number).unwrap_or(0)
         }
     };
     st.pr_idx = idx;
@@ -252,40 +195,19 @@ fn open_branch_job(st: &State, pr: &Pr) -> Job {
 
 /// The job that reads `pr` from the checkout in `st.active_worktree`.
 fn load_active_job(st: &State, pr: &Pr) -> Job {
-    let (wt, owner, name) = (
-        st.active_worktree.clone(),
-        st.repo_owner.clone(),
-        st.repo_name.clone(),
-    );
+    let (wt, owner, name) = (st.active_worktree.clone(), st.repo_owner.clone(), st.repo_name.clone());
     let ignore_ws = st.ignore_whitespace;
     if pr.is_branch() {
         let repo_root = st.repo_root.clone();
-        return Job::LoadBranchActive {
-            wt,
-            repo_root,
-            owner,
-            name,
-            number: pr.number,
-            ignore_ws,
-        };
+        return Job::LoadBranchActive { wt, repo_root, owner, name, number: pr.number, ignore_ws };
     }
     let login = st.viewer.clone();
-    Job::LoadActive {
-        wt,
-        owner,
-        name,
-        login,
-        number: Some(pr.number),
-        local: st.local_mode,
-        ignore_ws,
-    }
+    Job::LoadActive { wt, owner, name, login, number: Some(pr.number), local: st.local_mode, ignore_ws }
 }
 
 /// `R` on the open PR: fetch it again, then read it.
 pub fn refresh_active(st: &mut State, tx: &Sender<Job>) {
-    let Some(pr) = st.active_pr.clone() else {
-        return;
-    };
+    let Some(pr) = st.active_pr.clone() else { return };
     if st.local_mode && !pr.is_branch() {
         if !st.busy.contains("active") {
             let job = load_active_job(st, &pr);
@@ -295,18 +217,8 @@ pub fn refresh_active(st: &mut State, tx: &Sender<Job>) {
         let job = if pr.is_branch() {
             open_branch_job(st, &pr)
         } else {
-            let (repo_root, owner, name) = (
-                st.repo_root.clone(),
-                st.repo_owner.clone(),
-                st.repo_name.clone(),
-            );
-            Job::OpenPr {
-                repo_root,
-                owner,
-                name,
-                number: pr.number,
-                head: pr.head.clone(),
-            }
+            let (repo_root, owner, name) = (st.repo_root.clone(), st.repo_owner.clone(), st.repo_name.clone());
+            Job::OpenPr { repo_root, owner, name, number: pr.number, head: pr.head.clone() }
         };
         submit(st, tx, job);
     }
@@ -369,17 +281,7 @@ pub fn apply_commit_selection(st: &mut State, tx: &Sender<Job>) {
     );
     let wt = st.active_worktree.clone();
     let ignore_ws = st.ignore_whitespace;
-    submit(
-        st,
-        tx,
-        Job::LoadCommitDiff {
-            wt,
-            first: oldest.oid,
-            last: newest.oid,
-            ignore_ws,
-            history: st.commit_history,
-        },
-    );
+    submit(st, tx, Job::LoadCommitDiff { wt, first: oldest.oid, last: newest.oid, ignore_ws, history: st.commit_history });
 }
 
 pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
@@ -402,12 +304,7 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
                 .active_pr
                 .as_ref()
                 .filter(|a| a.head.is_empty())
-                .and_then(|a| {
-                    st.prs
-                        .iter()
-                        .find(|p| p.number == a.number)
-                        .map(|p| p.head.clone())
-                });
+                .and_then(|a| st.prs.iter().find(|p| p.number == a.number).map(|p| p.head.clone()));
             if let (Some(h), Some(a)) = (head, st.active_pr.as_mut()) {
                 a.head = h;
             }
@@ -416,18 +313,7 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
             st.busy.remove("pr");
             show_extra_pr(st, tx, pr);
         }
-        Msg::Active {
-            number,
-            pr_id,
-            files,
-            diff,
-            info,
-            pending,
-            threads,
-            commits,
-            stale_viewed,
-            history,
-        } => {
+        Msg::Active { number, pr_id, files, diff, info, pending, threads, commits, stale_viewed, history } => {
             let here = cur_file_path(st);
             st.busy.remove("active");
             st.pending = pending;
@@ -481,20 +367,11 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
                     // The old map, so a mark on a file only the checkout has
                     // survives a refresh — GitHub cannot hold that one for us.
                     let mut files = files_the_diff_shows(files, &diff, &st.viewed_by_path);
-                    let unviewed = clear_stale_marks(
-                        &mut files,
-                        &stale_viewed,
-                        &st.marked_here,
-                        &st.viewed_by_path,
-                    );
+                    let unviewed = clear_stale_marks(&mut files, &stale_viewed, &st.marked_here, &st.viewed_by_path);
                     st.viewed_by_path = files.iter().map(|f| (f.path.clone(), f.viewed)).collect();
                     st.pr_files = files.clone();
                     st.files = files;
-                    let picked = if history {
-                        &commits[..commits.len().min(1)]
-                    } else {
-                        &commits[..]
-                    };
+                    let picked = if history { &commits[..commits.len().min(1)] } else { &commits[..] };
                     st.commit_selected = picked.iter().map(|c| c.oid.clone()).collect();
                     st.commits = commits;
                     st.commit_history = history;
@@ -550,10 +427,7 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
             paths.sort();
             st.files = paths
                 .iter()
-                .map(|p| FileEntry {
-                    path: p.clone(),
-                    viewed: *st.viewed_by_path.get(p).unwrap_or(&false),
-                })
+                .map(|p| FileEntry { path: p.clone(), viewed: *st.viewed_by_path.get(p).unwrap_or(&false) })
                 .collect();
             st.pr_files = st.files.clone();
             set_diff(st, diff, info);
@@ -562,30 +436,21 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
             st.file_offset = 0;
             tree::rebuild(st);
             st.file_idx = here.and_then(|p| file_row(st, &p)).unwrap_or(0);
-            st.status = format!(
-                "Reviewing {} file{} in selected commits",
-                st.files.len(),
-                if st.files.len() == 1 { "" } else { "s" }
-            );
+            st.status = format!("Reviewing {} file{} in selected commits", st.files.len(), if st.files.len() == 1 { "" } else { "s" });
         }
         Msg::PrOpened { number, path } => {
             st.active_worktree = path;
             st.busy.remove("worktree");
-            let pr = st
-                .prs
-                .iter()
-                .find(|p| p.number == number)
-                .cloned()
-                .unwrap_or_else(|| Pr {
-                    number,
-                    title: String::new(),
-                    head: String::new(),
-                    author: String::new(),
-                    node_id: String::new(),
-                    category: Category::Review,
-                    created_at: String::new(),
-                    updated_at: String::new(),
-                });
+            let pr = st.prs.iter().find(|p| p.number == number).cloned().unwrap_or_else(|| Pr {
+                number,
+                title: String::new(),
+                head: String::new(),
+                author: String::new(),
+                node_id: String::new(),
+                category: Category::Review,
+                created_at: String::new(),
+                updated_at: String::new(),
+            });
             st.status = format!("Worktree ready for {} — loading…", pr.label());
             if !pr.is_branch() {
                 api::save_last_pr(&st.repo_owner, &st.repo_name, number);
@@ -605,12 +470,7 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
             }
             st.viewed_inflight.pop_front();
             settle_viewed(st);
-            st.status = format!(
-                "{} {} file{}",
-                if viewed { "Marked" } else { "Unmarked" },
-                paths.len(),
-                if paths.len() == 1 { "" } else { "s" }
-            );
+            st.status = format!("{} {} file{}", if viewed { "Marked" } else { "Unmarked" }, paths.len(), if paths.len() == 1 { "" } else { "s" });
         }
         Msg::ViewedBulk { done, viewed, errs } => {
             for f in st.files.iter_mut() {
@@ -626,12 +486,7 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
                 revert_viewed(st, &failed, target);
             }
             settle_viewed(st);
-            st.status = format!(
-                "{} {}, {} failed",
-                if viewed { "Marked" } else { "Unmarked" },
-                done.len(),
-                errs
-            );
+            st.status = format!("{} {}, {} failed", if viewed { "Marked" } else { "Unmarked" }, done.len(), errs);
         }
         Msg::PrDetails { number, data } => {
             st.pr_details.insert(number, Some(data));
@@ -651,21 +506,12 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
             st.busy.remove("review");
             st.status = format!("Review submitted ({event})");
         }
-        Msg::ReviewHeld {
-            kept,
-            posted,
-            reasons,
-            archive,
-            submitted,
-        } => {
+        Msg::ReviewHeld { kept, posted, reasons, archive, submitted } => {
             st.busy.remove("review");
             st.pending = kept;
             st.pending_idx = 0;
             st.status = match submitted {
-                true => format!(
-                    "Review submitted — GitHub dropped {} comment(s)",
-                    reasons.len()
-                ),
+                true => format!("Review submitted — GitHub dropped {} comment(s)", reasons.len()),
                 false => format!(
                     "Review NOT submitted — GitHub refused {} of {} comment(s)",
                     reasons.len(),
@@ -686,31 +532,17 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
             lines.push(String::new());
             lines.push("Move them onto a line the PR diff holds, then submit again.".into());
             lines.push(format!("Every comment is also in {archive}"));
-            st.overlay = Overlay::Hooks {
-                title: st.status.clone(),
-                lines,
-                failed: true,
-                scroll: 0,
-            };
+            st.overlay =
+                Overlay::Hooks { title: st.status.clone(), lines, failed: true, scroll: 0 };
         }
         Msg::Edits(edits) => {
             st.busy.remove("edits");
-            let api::Edits {
-                files,
-                combined,
-                unstaged,
-                staged,
-                head,
-            } = edits;
+            let api::Edits { files, combined, unstaged, staged, head } = edits;
             let seen = std::mem::replace(&mut st.edits_head, (st.active_worktree.clone(), head));
             if seen.0 == st.edits_head.0 && !seen.1.is_empty() && seen.1 != st.edits_head.1 {
                 reload_active(st, tx);
             }
-            st.edit_hunks_by_file = combined
-                .0
-                .iter()
-                .map(|(p, l)| (p.clone(), compute_hunks(l)))
-                .collect();
+            st.edit_hunks_by_file = combined.0.iter().map(|(p, l)| (p.clone(), compute_hunks(l))).collect();
             st.edit_kind_by_path = files.iter().map(|e| (e.path.clone(), e.kind)).collect();
             st.edit_files = files;
             (st.edit_diff_by_file, st.edit_info_by_file) = combined;
@@ -737,13 +569,7 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
             st.busy.remove("editcommit");
             // The window stays, in red, holding what the hooks said: closing it
             // on failure would take the explanation with it.
-            if let Overlay::Hooks {
-                failed,
-                title,
-                scroll,
-                lines,
-            } = &mut st.overlay
-            {
+            if let Overlay::Hooks { failed, title, scroll, lines } = &mut st.overlay {
                 *failed = true;
                 *title = status.clone();
                 // Land on the tail, which is where the reason usually is.
@@ -751,11 +577,7 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
             }
             st.status = status;
         }
-        Msg::EditsCommitted {
-            status,
-            amended,
-            committed,
-        } => {
+        Msg::EditsCommitted { status, amended, committed } => {
             st.busy.remove("editcommit");
             // Rewriting HEAD is what makes the next push need a lease-force.
             st.amended |= amended;
@@ -783,8 +605,8 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
                 // The remote now has the rewritten history.
                 st.amended = false;
                 reload_edits(st, tx); // committed edits are gone from the worktree
-                                      // Every commit is pushed now, and GitHub holds the marks the
-                                      // push re-made, so both lists are read again.
+                // Every commit is pushed now, and GitHub holds the marks the
+                // push re-made, so both lists are read again.
                 reload_active(st, tx);
             }
         }
@@ -822,18 +644,14 @@ pub fn begin_ask(st: &mut State) {
         st.status = "No file/hunk selected.".into();
         return;
     }
-    st.overlay = Overlay::Ask {
-        ta: TextArea::new(""),
-    };
+    st.overlay = Overlay::Ask { ta: TextArea::new("") };
 }
 
 /// Build a prompt from the selected hunk + question and hand it to the
 /// manager's chat when a card is open on this checkout, else to Claude in a new
 /// Ghostty window.
 pub fn confirm_ask(st: &mut State) {
-    let Overlay::Ask { ta } = &st.overlay else {
-        return;
-    };
+    let Overlay::Ask { ta } = &st.overlay else { return };
     let question = ta.text().trim().to_string();
     let path = diff_path(st);
 
@@ -841,11 +659,7 @@ pub fn confirm_ask(st: &mut State) {
     // that's what's on screen, else the PR diff).
     let mut snippet = String::new();
     if let Some(p) = &path {
-        let src = if is_local_diff(st, p) {
-            &st.edit_diff_by_file
-        } else {
-            &st.diff_by_file
-        };
+        let src = if is_local_diff(st, p) { &st.edit_diff_by_file } else { &st.diff_by_file };
         if let (Some(lines), Some((s, e))) = (src.get(p), current_hunk_range(st, p)) {
             let lo = s.saturating_sub(6);
             let hi = (e + 6).min(lines.len());
@@ -882,11 +696,7 @@ pub fn confirm_ask(st: &mut State) {
             return;
         }
     }
-    let cwd = if st.active_worktree.is_empty() {
-        st.repo_root.clone()
-    } else {
-        st.active_worktree.clone()
-    };
+    let cwd = if st.active_worktree.is_empty() { st.repo_root.clone() } else { st.active_worktree.clone() };
     match editor::ask_claude(st, &prompt, &cwd) {
         Ok(()) => st.status = "Launched Claude in a new terminal…".into(),
         Err(e) => st.status = format!("Failed to launch Claude: {e}"),
@@ -950,11 +760,8 @@ fichier et une ligne, et un remède concret.
 /// The context part of a deep review of a branch: the commits the Commits
 /// pane has selected, since a branch has no PR to describe the change.
 fn branch_review_context(st: &State, branch: &str) -> Option<String> {
-    let picked: Vec<&crate::models::Commit> = st
-        .commits
-        .iter()
-        .filter(|c| st.commit_selected.contains(&c.oid))
-        .collect();
+    let picked: Vec<&crate::models::Commit> =
+        st.commits.iter().filter(|c| st.commit_selected.contains(&c.oid)).collect();
     let (newest, oldest) = (picked.first()?, picked.last()?);
     let count = match picked.len() {
         1 => "1 commit".to_string(),
@@ -966,14 +773,7 @@ fn branch_review_context(st: &State, branch: &str) -> Option<String> {
             .replace("{branch}", branch)
             .replace("{first}", oldest.short())
             .replace("{last}", newest.short())
-            .replace(
-                "{log_flags}",
-                if st.commit_history {
-                    "--first-parent "
-                } else {
-                    ""
-                },
-            ),
+            .replace("{log_flags}", if st.commit_history { "--first-parent " } else { "" }),
     )
 }
 
@@ -991,16 +791,10 @@ pub fn deep_review(st: &mut State) {
         };
         context
     } else {
-        DEEP_REVIEW
-            .replace("{num}", &pr.number.to_string())
-            .replace("{title}", &pr.title)
+        DEEP_REVIEW.replace("{num}", &pr.number.to_string()).replace("{title}", &pr.title)
     };
     let prompt = context + DEEP_REVIEW_AUDIT;
-    let cwd = if st.active_worktree.is_empty() {
-        st.repo_root.clone()
-    } else {
-        st.active_worktree.clone()
-    };
+    let cwd = if st.active_worktree.is_empty() { st.repo_root.clone() } else { st.active_worktree.clone() };
     match editor::ask_claude(st, &prompt, &cwd) {
         Ok(()) => st.status = "Launched a deep review in a new terminal…".into(),
         Err(e) => st.status = format!("Failed to launch Claude: {e}"),
@@ -1035,11 +829,7 @@ pub fn test_locally(st: &mut State) {
         st.status = "No PR open.".into();
         return;
     };
-    let cwd = if st.active_worktree.is_empty() {
-        st.repo_root.clone()
-    } else {
-        st.active_worktree.clone()
-    };
+    let cwd = if st.active_worktree.is_empty() { st.repo_root.clone() } else { st.active_worktree.clone() };
     let prompt = TEST_LOCALLY
         .replace("{num}", &pr.number.to_string())
         .replace("{title}", &pr.title)
@@ -1066,11 +856,7 @@ pub fn open_terminal(st: &mut State) {
         st.status = "No PR open.".into();
         return;
     }
-    let cwd = if st.active_worktree.is_empty() {
-        st.repo_root.clone()
-    } else {
-        st.active_worktree.clone()
-    };
+    let cwd = if st.active_worktree.is_empty() { st.repo_root.clone() } else { st.active_worktree.clone() };
     match editor::open_terminal(st, &cwd) {
         Ok(()) => st.status = format!("Opened a terminal in {cwd}"),
         Err(e) => st.status = format!("Failed to open a terminal: {e}"),
@@ -1097,12 +883,7 @@ pub fn begin_comment_or_edit(st: &mut State) {
 fn comment_at_diff_index(st: &State, path: &str, idx: usize) -> Option<usize> {
     let (old, new) = crate::navigation::info_lines(st, path)?.get(idx).copied()?;
     st.pending.iter().position(|c| {
-        c.path == path
-            && if c.side == "LEFT" {
-                old == Some(c.line)
-            } else {
-                new == Some(c.line)
-            }
+        c.path == path && if c.side == "LEFT" { old == Some(c.line) } else { new == Some(c.line) }
     })
 }
 
@@ -1177,14 +958,7 @@ pub fn begin_comment(st: &mut State) {
     // Restore this file's saved draft so re-opening keeps what was written.
     let draft = st.comment_drafts.get(&path).cloned().unwrap_or_default();
     let ta = TextArea::new(&draft);
-    st.overlay = Overlay::Comment {
-        ta,
-        path,
-        line,
-        side,
-        start_line,
-        start_side,
-    };
+    st.overlay = Overlay::Comment { ta, path, line, side, start_line, start_side };
 }
 
 fn stash_draft(st: &mut State, path: &str, text: String) {
@@ -1244,12 +1018,7 @@ pub fn insert_suggestion(st: &mut State) {
             let (lo, hi) = (anchor.min(st.comment_line), anchor.max(st.comment_line));
             code_by_diff_idx(st, &path, lo, hi)
         }
-        Overlay::Edit {
-            path,
-            line,
-            comment_id,
-            ..
-        } => {
+        Overlay::Edit { path, line, comment_id, .. } => {
             let path = path.clone();
             let hi_line = *line;
             // Recover the range's start line from the matching pending comment.
@@ -1277,22 +1046,13 @@ pub fn comment_to_picker(st: &mut State) {
         stash_draft(st, &path, ta.text());
         st.comment_mode = true; // resume selection with the same line/range
         st.diff_reveal_pending = true;
-        st.status =
-            "Line selection — Enter: resume editing · j/k/Shift+J/K: adjust · Esc: cancel".into();
+        st.status = "Line selection — Enter: resume editing · j/k/Shift+J/K: adjust · Esc: cancel".into();
     }
 }
 
 pub fn confirm_comment(st: &mut State, tx: &Sender<Job>) {
     let overlay = std::mem::replace(&mut st.overlay, Overlay::None);
-    let Overlay::Comment {
-        ta,
-        path,
-        line,
-        side,
-        start_line,
-        start_side,
-    } = overlay
-    else {
+    let Overlay::Comment { ta, path, line, side, start_line, start_side } = overlay else {
         return;
     };
     let body = ta.text().trim().to_string();
@@ -1300,14 +1060,10 @@ pub fn confirm_comment(st: &mut State, tx: &Sender<Job>) {
         return;
     }
     st.comment_drafts.remove(&path); // submitted — drop this file's draft
-                                     // Remember the end line so the next `c` on this file continues below it.
-    let end_idx = st
-        .comment_start
-        .map_or(st.comment_line, |s| s.max(st.comment_line));
+    // Remember the end line so the next `c` on this file continues below it.
+    let end_idx = st.comment_start.map_or(st.comment_line, |s| s.max(st.comment_line));
     st.last_comment = Some((path.clone(), end_idx));
-    let Some(pr) = st.active_pr.clone() else {
-        return;
-    };
+    let Some(pr) = st.active_pr.clone() else { return };
     if st.local_mode {
         // Store locally, never touch the PR.
         let comment = PendingComment {
@@ -1334,23 +1090,8 @@ pub fn confirm_comment(st: &mut State, tx: &Sender<Job>) {
         start_side,
     };
     st.pending.push(comment.clone()); // optimistic; the reload replaces it
-    let (owner, name, login) = (
-        st.repo_owner.clone(),
-        st.repo_name.clone(),
-        st.viewer.clone(),
-    );
-    submit(
-        st,
-        tx,
-        Job::AddPending {
-            owner,
-            name,
-            number: pr.number,
-            login,
-            pr_id: pr.node_id,
-            comment,
-        },
-    );
+    let (owner, name, login) = (st.repo_owner.clone(), st.repo_name.clone(), st.viewer.clone());
+    submit(st, tx, Job::AddPending { owner, name, number: pr.number, login, pr_id: pr.node_id, comment });
     st.status = format!("Adding comment on {path}:{line} to pending review…");
 }
 
@@ -1391,22 +1132,12 @@ pub fn begin_edit_pending(st: &mut State) {
 
 pub fn confirm_edit(st: &mut State, tx: &Sender<Job>) {
     let overlay = std::mem::replace(&mut st.overlay, Overlay::None);
-    let Overlay::Edit {
-        ta,
-        comment_id,
-        path,
-        line,
-    } = overlay
-    else {
-        return;
-    };
+    let Overlay::Edit { ta, comment_id, path, line } = overlay else { return };
     let body = ta.text().trim().to_string();
     if body.is_empty() {
         return;
     }
-    let Some(pr) = st.active_pr.clone() else {
-        return;
-    };
+    let Some(pr) = st.active_pr.clone() else { return };
     for c in st.pending.iter_mut() {
         if c.comment_id == comment_id {
             c.body = body.clone();
@@ -1417,23 +1148,8 @@ pub fn confirm_edit(st: &mut State, tx: &Sender<Job>) {
         st.status = format!("Updated comment on {path}:{line} locally");
         return;
     }
-    let (owner, name, login) = (
-        st.repo_owner.clone(),
-        st.repo_name.clone(),
-        st.viewer.clone(),
-    );
-    submit(
-        st,
-        tx,
-        Job::EditPending {
-            owner,
-            name,
-            number: pr.number,
-            login,
-            comment_id,
-            body,
-        },
-    );
+    let (owner, name, login) = (st.repo_owner.clone(), st.repo_name.clone(), st.viewer.clone());
+    submit(st, tx, Job::EditPending { owner, name, number: pr.number, login, comment_id, body });
     st.status = format!("Updating comment on {path}:{line}…");
 }
 
@@ -1458,9 +1174,7 @@ fn focused_thread(st: &State) -> Option<usize> {
 /// `e` in [0]: edit the pending comment under the cursor. Says whether it did,
 /// so the key falls through to the editor on a change block.
 pub fn edit_focused_comment(st: &mut State) -> bool {
-    let Some(i) = focused_pending(st) else {
-        return false;
-    };
+    let Some(i) = focused_pending(st) else { return false };
     st.pending_idx = i;
     begin_edit_pending(st);
     true
@@ -1468,9 +1182,7 @@ pub fn edit_focused_comment(st: &mut State) -> bool {
 
 /// `d` in [0]: discard the pending comment under the cursor.
 pub fn discard_focused_comment(st: &mut State, tx: &Sender<Job>) -> bool {
-    let Some(i) = focused_pending(st) else {
-        return false;
-    };
+    let Some(i) = focused_pending(st) else { return false };
     st.pending_idx = i;
     discard_selected_comment(st, tx);
     true
@@ -1527,28 +1239,15 @@ pub fn discard_selected_comment(st: &mut State, tx: &Sender<Job>) {
     st.pending_idx = st.pending_idx.min(st.pending.len().saturating_sub(1));
     if st.local_mode {
         save_local(st);
-        st.status = format!(
-            "Deleted comment on {}:{} locally",
-            removed.path, removed.line
-        );
+        st.status = format!("Deleted comment on {}:{} locally", removed.path, removed.line);
         return;
     }
     let pr = st.active_pr.clone().unwrap();
-    let (owner, name, login) = (
-        st.repo_owner.clone(),
-        st.repo_name.clone(),
-        st.viewer.clone(),
-    );
+    let (owner, name, login) = (st.repo_owner.clone(), st.repo_name.clone(), st.viewer.clone());
     submit(
         st,
         tx,
-        Job::DiscardPending {
-            owner,
-            name,
-            number: pr.number,
-            login,
-            comment_id: removed.comment_id,
-        },
+        Job::DiscardPending { owner, name, number: pr.number, login, comment_id: removed.comment_id },
     );
     st.status = format!("Discarding comment on {}:{}…", removed.path, removed.line);
 }
@@ -1565,14 +1264,8 @@ fn clear_pending_comments(st: &mut State, tx: &Sender<Job>) {
         save_local(st);
         return;
     }
-    let Some(pr) = st.active_pr.clone() else {
-        return;
-    };
-    let (owner, name, login) = (
-        st.repo_owner.clone(),
-        st.repo_name.clone(),
-        st.viewer.clone(),
-    );
+    let Some(pr) = st.active_pr.clone() else { return };
+    let (owner, name, login) = (st.repo_owner.clone(), st.repo_name.clone(), st.viewer.clone());
     for c in comments {
         if c.comment_id.is_empty() {
             continue;
@@ -1593,15 +1286,7 @@ fn clear_pending_comments(st: &mut State, tx: &Sender<Job>) {
 
 /// Delete the comment currently open in the Edit modal (Ctrl+D).
 pub fn delete_editing_comment(st: &mut State, tx: &Sender<Job>) {
-    let Overlay::Edit {
-        comment_id,
-        path,
-        line,
-        ..
-    } = &st.overlay
-    else {
-        return;
-    };
+    let Overlay::Edit { comment_id, path, line, .. } = &st.overlay else { return };
     let (comment_id, path, line) = (comment_id.clone(), path.clone(), *line);
     st.overlay = Overlay::None;
     if let Some(pos) = st.pending.iter().position(|c| c.comment_id == comment_id) {
@@ -1618,25 +1303,9 @@ pub fn delete_editing_comment(st: &mut State, tx: &Sender<Job>) {
     if comment_id.is_empty() {
         return;
     }
-    let Some(pr) = st.active_pr.clone() else {
-        return;
-    };
-    let (owner, name, login) = (
-        st.repo_owner.clone(),
-        st.repo_name.clone(),
-        st.viewer.clone(),
-    );
-    submit(
-        st,
-        tx,
-        Job::DiscardPending {
-            owner,
-            name,
-            number: pr.number,
-            login,
-            comment_id,
-        },
-    );
+    let Some(pr) = st.active_pr.clone() else { return };
+    let (owner, name, login) = (st.repo_owner.clone(), st.repo_name.clone(), st.viewer.clone());
+    submit(st, tx, Job::DiscardPending { owner, name, number: pr.number, login, comment_id });
     st.status = format!("Deleting comment on {path}:{line}…");
 }
 
@@ -1654,20 +1323,11 @@ pub fn open_archive(st: &mut State) {
         st.status = "No archived comments for this PR.".into();
         return;
     }
-    st.overlay = Overlay::Archive {
-        batches,
-        idx: 0,
-        scroll: 0,
-    };
+    st.overlay = Overlay::Archive { batches, idx: 0, scroll: 0 };
 }
 
 pub fn archive_move(st: &mut State, delta: i64) {
-    if let Overlay::Archive {
-        batches,
-        idx,
-        scroll,
-    } = &mut st.overlay
-    {
+    if let Overlay::Archive { batches, idx, scroll } = &mut st.overlay {
         let last = batches.len().saturating_sub(1) as i64;
         *idx = (*idx as i64 + delta).clamp(0, last) as usize;
         *scroll = 0;
@@ -1684,15 +1344,9 @@ pub fn archive_scroll(st: &mut State, delta: i64) {
 /// wrong can go out again.
 pub fn restore_archive_batch(st: &mut State, tx: &Sender<Job>) {
     let overlay = std::mem::replace(&mut st.overlay, Overlay::None);
-    let Overlay::Archive { batches, idx, .. } = overlay else {
-        return;
-    };
-    let Some(batch) = batches.into_iter().nth(idx) else {
-        return;
-    };
-    let Some(pr) = st.active_pr.clone() else {
-        return;
-    };
+    let Overlay::Archive { batches, idx, .. } = overlay else { return };
+    let Some(batch) = batches.into_iter().nth(idx) else { return };
+    let Some(pr) = st.active_pr.clone() else { return };
     let n = batch.comments.len();
     if st.local_mode {
         for mut c in batch.comments {
@@ -1711,24 +1365,9 @@ pub fn restore_archive_batch(st: &mut State, tx: &Sender<Job>) {
             c
         })
         .collect();
-    let (owner, name, login) = (
-        st.repo_owner.clone(),
-        st.repo_name.clone(),
-        st.viewer.clone(),
-    );
+    let (owner, name, login) = (st.repo_owner.clone(), st.repo_name.clone(), st.viewer.clone());
     st.status = format!("Restoring {n} archived comment(s) to the pending review…");
-    submit(
-        st,
-        tx,
-        Job::RestorePending {
-            owner,
-            name,
-            number: pr.number,
-            login,
-            pr_id: pr.node_id,
-            comments,
-        },
-    );
+    submit(st, tx, Job::RestorePending { owner, name, number: pr.number, login, pr_id: pr.node_id, comments });
 }
 
 // ---- finish review ----
@@ -1738,24 +1377,14 @@ pub fn begin_review(st: &mut State) {
         st.status = "No active PR.".into();
         return;
     }
-    st.overlay = Overlay::Review {
-        ta: TextArea::new(""),
-        editing: true,
-        choice: 0,
-    };
+    st.overlay = Overlay::Review { ta: TextArea::new(""), editing: true, choice: 0 };
 }
 
 pub fn confirm_review(st: &mut State, tx: &Sender<Job>) {
     let overlay = std::mem::replace(&mut st.overlay, Overlay::None);
-    let Overlay::Review { ta, choice, .. } = overlay else {
-        return;
-    };
-    let Some(pr) = st.active_pr.clone() else {
-        return;
-    };
-    let event = SUBMIT_CHOICES[choice.min(SUBMIT_CHOICES.len() - 1)]
-        .0
-        .to_string();
+    let Overlay::Review { ta, choice, .. } = overlay else { return };
+    let Some(pr) = st.active_pr.clone() else { return };
+    let event = SUBMIT_CHOICES[choice.min(SUBMIT_CHOICES.len() - 1)].0.to_string();
     let body = ta.text();
 
     if event == "CLAUDE" {
@@ -1769,21 +1398,14 @@ pub fn confirm_review(st: &mut State, tx: &Sender<Job>) {
                 let n = st.pending.len();
                 // Claude can lose the prompt, and the clear below is final, so
                 // the archive keeps a copy of what the reviewer wrote.
-                let archive = api::archive_comments(
-                    &st.repo_owner,
-                    &st.repo_name,
-                    pr.number,
-                    "claude",
-                    &st.pending,
-                );
+                let archive =
+                    api::archive_comments(&st.repo_owner, &st.repo_name, pr.number, "claude", &st.pending);
                 // They are Claude's job now. Left pending they come back on
                 // every reload, and — worse — ride along on the next review
                 // that is actually submitted.
                 clear_pending_comments(st, tx);
-                st.status = format!(
-                    "Sent {n} comment(s) to {where_} · copy in {}",
-                    archive.display()
-                );
+                st.status =
+                    format!("Sent {n} comment(s) to {where_} · copy in {}", archive.display());
             }
             Err(e) => st.status = format!("Failed to launch Claude: {e}"),
         }
@@ -1794,48 +1416,18 @@ pub fn confirm_review(st: &mut State, tx: &Sender<Job>) {
         st.status = "A branch has no PR to review: only Send to Claude applies.".into();
         return;
     }
-    let (owner, name, login) = (
-        st.repo_owner.clone(),
-        st.repo_name.clone(),
-        st.viewer.clone(),
-    );
+    let (owner, name, login) = (st.repo_owner.clone(), st.repo_name.clone(), st.viewer.clone());
     if st.local_mode {
         // Comments live locally — post them all to the PR, then submit the review.
         let comments = st.pending.clone();
-        st.status = format!(
-            "Posting {} comment(s) and submitting review ({event})…",
-            comments.len()
-        );
-        submit(
-            st,
-            tx,
-            Job::PostLocalReview {
-                owner,
-                name,
-                number: pr.number,
-                login,
-                pr_id: pr.node_id,
-                comments,
-                event,
-                body,
-            },
-        );
+        st.status = format!("Posting {} comment(s) and submitting review ({event})…", comments.len());
+        submit(st, tx, Job::PostLocalReview {
+            owner, name, number: pr.number, login, pr_id: pr.node_id, comments, event, body,
+        });
         return;
     }
     st.status = format!("Submitting review ({event})…");
-    submit(
-        st,
-        tx,
-        Job::SubmitReview {
-            owner,
-            name,
-            number: pr.number,
-            login,
-            pr_id: pr.node_id,
-            event,
-            body,
-        },
-    );
+    submit(st, tx, Job::SubmitReview { owner, name, number: pr.number, login, pr_id: pr.node_id, event, body });
 }
 
 /// What the Claude prompts say is under review.
@@ -1885,16 +1477,10 @@ const PROMPT_CONTEXT: usize = 3;
 /// The commented lines with a few lines of diff around them. A whole hunk is
 /// mostly noise to Claude, and a long one buries the comment.
 fn diff_excerpt(st: &State, c: &PendingComment) -> Vec<String> {
-    let (hunk, Some(end)) = crate::navigation::hunk_for_comment(st, c) else {
-        return Vec::new();
-    };
+    let (hunk, Some(end)) = crate::navigation::hunk_for_comment(st, c) else { return Vec::new() };
     let start = match c.start_line {
         Some(sl) => {
-            let first = PendingComment {
-                line: sl,
-                side: c.start_side.clone(),
-                ..c.clone()
-            };
+            let first = PendingComment { line: sl, side: c.start_side.clone(), ..c.clone() };
             match crate::navigation::hunk_for_comment(st, &first) {
                 (h, Some(i)) if h.len() == hunk.len() && h[0] == hunk[0] => i.min(end),
                 _ => end,
@@ -1948,12 +1534,7 @@ pub fn toggle_hide_tests(st: &mut State) {
         st.diff_stop_idx = 0;
         st.diff_reveal_pending = true;
     }
-    st.status = if st.hide_tests {
-        "Test files hidden."
-    } else {
-        "Test files shown."
-    }
-    .into();
+    st.status = if st.hide_tests { "Test files hidden." } else { "Test files shown." }.into();
 }
 
 /// The same, on the Pending-edits tree, which keeps its own folded set.
@@ -2019,15 +1600,7 @@ fn apply_mark(st: &mut State, tx: &Sender<Job>) -> Option<bool> {
             }
             st.viewed_inflight.push_back((vec![path.clone()], new_v));
             st.status = format!("{} {path}…", if new_v { "Marking" } else { "Unmarking" });
-            submit(
-                st,
-                tx,
-                Job::MarkViewed {
-                    pr_id,
-                    path,
-                    viewed: new_v,
-                },
-            );
+            submit(st, tx, Job::MarkViewed { pr_id, path, viewed: new_v });
             Some(new_v)
         }
         crate::models::TreeRow::Dir { path, .. } => {
@@ -2070,15 +1643,7 @@ fn apply_mark(st: &mut State, tx: &Sender<Job>) -> Option<bool> {
             }
             st.viewed_inflight.push_back((on_pr.clone(), new_v));
             st.status = format!("{verb} {} files in {path}/…{note}", on_pr.len());
-            submit(
-                st,
-                tx,
-                Job::MarkViewedBulk {
-                    pr_id,
-                    paths: on_pr,
-                    viewed: new_v,
-                },
-            );
+            submit(st, tx, Job::MarkViewedBulk { pr_id, paths: on_pr, viewed: new_v });
             Some(new_v)
         }
     }
@@ -2087,13 +1652,8 @@ fn apply_mark(st: &mut State, tx: &Sender<Job>) -> Option<bool> {
 /// Undo the optimistic mark on `paths` that the server refused. A mark still
 /// queued for a path is the newer intent, so it keeps its value.
 fn revert_viewed(st: &mut State, paths: &[String], target: bool) {
-    let queued: std::collections::HashSet<&String> =
-        st.viewed_inflight.iter().flat_map(|(p, _)| p).collect();
-    let failed: Vec<String> = paths
-        .iter()
-        .filter(|p| !queued.contains(p))
-        .cloned()
-        .collect();
+    let queued: std::collections::HashSet<&String> = st.viewed_inflight.iter().flat_map(|(p, _)| p).collect();
+    let failed: Vec<String> = paths.iter().filter(|p| !queued.contains(p)).cloned().collect();
     for f in st.files.iter_mut() {
         if failed.contains(&f.path) {
             f.viewed = !target;
@@ -2112,10 +1672,7 @@ fn record_seen(st: &mut State, path: &str, viewed: bool) {
     if !viewed {
         st.seen_lines.remove(path);
     } else if let Some(keys) = st.line_keys.get(path) {
-        st.seen_lines
-            .entry(path.to_string())
-            .or_default()
-            .extend(keys.iter().flatten());
+        st.seen_lines.entry(path.to_string()).or_default().extend(keys.iter().flatten());
     }
     st.partial_paths = crate::seen::partial(&st.line_keys, &st.seen_lines);
 }
@@ -2127,18 +1684,11 @@ fn viewed_from_seen(st: &mut State) {
         return;
     }
     for f in st.files.iter_mut() {
-        let keys: Vec<u64> = st
-            .line_keys
-            .get(&f.path)
-            .map(|k| k.iter().flatten().copied().collect())
-            .unwrap_or_default();
+        let keys: Vec<u64> = st.line_keys.get(&f.path).map(|k| k.iter().flatten().copied().collect()).unwrap_or_default();
         if keys.is_empty() {
             continue;
         }
-        f.viewed = st
-            .seen_lines
-            .get(&f.path)
-            .is_some_and(|seen| keys.iter().all(|k| seen.contains(k)));
+        f.viewed = st.seen_lines.get(&f.path).is_some_and(|seen| keys.iter().all(|k| seen.contains(k)));
         st.viewed_by_path.insert(f.path.clone(), f.viewed);
     }
     st.pr_files = st.files.clone();
@@ -2273,10 +1823,7 @@ fn merge_edit_files_into_tree(st: &mut State) {
     let files: Vec<FileEntry> = st
         .pr_files
         .iter()
-        .map(|f| FileEntry {
-            path: f.path.clone(),
-            viewed: viewed_now(f),
-        })
+        .map(|f| FileEntry { path: f.path.clone(), viewed: viewed_now(f) })
         .collect();
     // The same display rule the PR load applies: a file only an unpushed commit
     // touches is in the diff and nowhere else, and rebuilding from `pr_files`
@@ -2285,10 +1832,7 @@ fn merge_edit_files_into_tree(st: &mut State) {
     for e in &st.edit_files {
         if !files.iter().any(|f| f.path == e.path) {
             let viewed = *st.viewed_by_path.get(&e.path).unwrap_or(&false);
-            files.push(FileEntry {
-                path: e.path.clone(),
-                viewed,
-            });
+            files.push(FileEntry { path: e.path.clone(), viewed });
         }
     }
     st.files = files;
@@ -2298,11 +1842,7 @@ fn merge_edit_files_into_tree(st: &mut State) {
 /// Paths of the pending edits under `dir` (its whole subtree).
 fn edit_paths_under_dir(st: &State, dir: &str) -> Vec<String> {
     let prefix = format!("{dir}/");
-    st.edit_files
-        .iter()
-        .filter(|e| e.path.starts_with(&prefix))
-        .map(|e| e.path.clone())
-        .collect()
+    st.edit_files.iter().filter(|e| e.path.starts_with(&prefix)).map(|e| e.path.clone()).collect()
 }
 
 /// Stage / unstage the selected file (or whole folder) in [4] — the pending
@@ -2324,9 +1864,7 @@ pub fn toggle_stage(st: &mut State, tx: &Sender<Job>) {
     }
     // A folder (or a partly-staged file) stages first, and only unstages once
     // everything under it is staged.
-    let unstage = paths
-        .iter()
-        .all(|p| stage_state(st, p) == StageState::Staged);
+    let unstage = paths.iter().all(|p| stage_state(st, p) == StageState::Staged);
     // Optimistic wording: a failure comes back as an Error and overwrites this.
     st.status = format!("{} {label}", if unstage { "Unstaged" } else { "Staged" });
     st.stage_advance = !unstage;
@@ -2352,12 +1890,8 @@ pub fn begin_discard_hunk(st: &mut State) {
         return;
     }
     let staged = stage_state(st, &path) != StageState::Unstaged;
-    let Some(block) = current_hunk_range(st, &path) else {
-        return;
-    };
-    let Some(lines) = crate::navigation::diff_lines(st, &path) else {
-        return;
-    };
+    let Some(block) = current_hunk_range(st, &path) else { return };
+    let Some(lines) = crate::navigation::diff_lines(st, &path) else { return };
     // Built against the *post-image* side, the way unstaging builds it: what we
     // are undoing the change to is the content that already has it. A patch
     // built forwards has its context on the pre-image side and would refuse to
@@ -2368,11 +1902,7 @@ pub fn begin_discard_hunk(st: &mut State) {
     };
     st.overlay = Overlay::Confirm {
         prompt: format!("Discard this hunk of {path}?  (y/n)"),
-        kind: ConfirmKind::RevertHunk {
-            path,
-            patch,
-            staged,
-        },
+        kind: ConfirmKind::RevertHunk { path, patch, staged },
     };
 }
 
@@ -2382,28 +1912,19 @@ pub fn toggle_side_by_side(st: &mut State) {
     let carry = |lines: &[String], scroll: usize| {
         let rows = crate::diff::side_by_side(lines);
         if sbs {
-            crate::diff::sbs_row_by_line(&rows, lines.len())
-                .get(scroll)
-                .copied()
-                .unwrap_or(0)
+            crate::diff::sbs_row_by_line(&rows, lines.len()).get(scroll).copied().unwrap_or(0)
         } else {
             rows.get(scroll).and_then(|r| r.line()).unwrap_or(0)
         }
     };
-    let scroll = diff_path(st).and_then(|p| {
-        crate::navigation::diff_lines(st, &p).map(|lines| carry(lines, st.diff_scroll))
-    });
+    let scroll = diff_path(st)
+        .and_then(|p| crate::navigation::diff_lines(st, &p).map(|lines| carry(lines, st.diff_scroll)));
     if let Some(scroll) = scroll {
         st.diff_scroll = scroll;
     }
     st.side_by_side = sbs;
     st.diff_reveal_pending = true;
-    st.status = if sbs {
-        "Diff side by side."
-    } else {
-        "Diff inline."
-    }
-    .into();
+    st.status = if sbs { "Diff side by side." } else { "Diff inline." }.into();
 }
 
 /// `w`: hide or show the changes that only touch whitespace in the review diff.
@@ -2414,12 +1935,7 @@ pub fn toggle_whitespace(st: &mut State, tx: &Sender<Job>) {
         return;
     }
     st.ignore_whitespace = !st.ignore_whitespace;
-    st.status = if st.ignore_whitespace {
-        "Hiding whitespace changes…"
-    } else {
-        "Showing whitespace changes…"
-    }
-    .into();
+    st.status = if st.ignore_whitespace { "Hiding whitespace changes…" } else { "Showing whitespace changes…" }.into();
     if st.commit_selected.len() < st.commits.len() {
         apply_commit_selection(st, tx);
     } else {
@@ -2450,9 +1966,7 @@ pub fn reload_edits(st: &mut State, tx: &Sender<Job>) {
 /// range diff have to be read again, or the change belongs to neither and the
 /// file it touches has nothing left to show.
 pub fn reload_active(st: &mut State, tx: &Sender<Job>) {
-    let Some(pr) = st.active_pr.clone() else {
-        return;
-    };
+    let Some(pr) = st.active_pr.clone() else { return };
     if st.busy.contains("active") {
         return;
     }
@@ -2469,30 +1983,19 @@ pub fn begin_discard_edit(st: &mut State) {
     let Some(TreeRow::File { index, .. }) = st.edit_tree.get(st.edit_idx).cloned() else {
         return;
     };
-    let Some(entry) = st.edit_files.get(index).cloned() else {
-        return;
-    };
+    let Some(entry) = st.edit_files.get(index).cloned() else { return };
     let added = entry.kind == crate::models::EditKind::Added;
-    let verb = if added {
-        "Delete new file"
-    } else {
-        "Discard local changes to"
-    };
+    let verb = if added { "Delete new file" } else { "Discard local changes to" };
     st.overlay = Overlay::Confirm {
         prompt: format!("{verb} {}?  (y/n)", entry.path),
-        kind: ConfirmKind::RevertEdit {
-            path: entry.path,
-            added,
-        },
+        kind: ConfirmKind::RevertEdit { path: entry.path, added },
     };
 }
 
 /// Perform the confirmed action from an [`Overlay::Confirm`].
 pub fn confirm_action(st: &mut State, tx: &Sender<Job>) {
     let overlay = std::mem::replace(&mut st.overlay, Overlay::None);
-    let Overlay::Confirm { kind, .. } = overlay else {
-        return;
-    };
+    let Overlay::Confirm { kind, .. } = overlay else { return };
     match kind {
         ConfirmKind::RevertEdit { path, added } => {
             if st.active_worktree.is_empty() {
@@ -2503,11 +2006,7 @@ pub fn confirm_action(st: &mut State, tx: &Sender<Job>) {
             submit(st, tx, Job::DiscardEdit { wt, path, added });
         }
         ConfirmKind::ForcePush => submit_push(st, tx, true),
-        ConfirmKind::RevertHunk {
-            path,
-            patch,
-            staged,
-        } => {
+        ConfirmKind::RevertHunk { path, patch, staged } => {
             let wt = st.active_worktree.clone();
             if wt.is_empty() {
                 return;
@@ -2536,17 +2035,12 @@ pub fn begin_commit_edits(st: &mut State, kind: CommitKind) {
     } else {
         String::new()
     };
-    st.overlay = Overlay::CommitMsg {
-        ta: TextArea::new(&seed),
-        kind,
-    };
+    st.overlay = Overlay::CommitMsg { ta: TextArea::new(&seed), kind };
 }
 
 /// Commit the pending edits with the entered message (no push).
 pub fn confirm_commit_edits(st: &mut State, tx: &Sender<Job>) {
-    let Overlay::CommitMsg { ta, kind } = &st.overlay else {
-        return;
-    };
+    let Overlay::CommitMsg { ta, kind } = &st.overlay else { return };
     let (message, kind) = (ta.text().trim().to_string(), *kind);
     if message.is_empty() {
         st.status = "Commit message is empty.".into();
@@ -2569,16 +2063,7 @@ pub fn confirm_commit_edits(st: &mut State, tx: &Sender<Job>) {
         Overlay::None
     };
     st.status = format!("{}ting {} file(s)…", kind.verb(), paths.len());
-    submit(
-        st,
-        tx,
-        Job::CommitEdits {
-            wt: st.active_worktree.clone(),
-            message,
-            paths,
-            kind,
-        },
-    );
+    submit(st, tx, Job::CommitEdits { wt: st.active_worktree.clone(), message, paths, kind });
 }
 
 /// Push the committed edits to the PR branch (`P` in [4]); re-mark the pushed
@@ -2587,9 +2072,7 @@ pub fn push_edits(st: &mut State, tx: &Sender<Job>) {
     if st.busy.contains("editpush") {
         return;
     }
-    let Some(pr) = st.active_pr.clone() else {
-        return;
-    };
+    let Some(pr) = st.active_pr.clone() else { return };
     if pr.head.is_empty() {
         st.status = "Unknown PR head branch — cannot push.".into();
         return;
@@ -2617,9 +2100,7 @@ pub fn push_edits(st: &mut State, tx: &Sender<Job>) {
 /// Send the push, forced or not. Split out so the confirmation path and the
 /// ordinary one cannot drift apart in what they send.
 fn submit_push(st: &mut State, tx: &Sender<Job>, force: bool) {
-    let Some(pr) = st.active_pr.clone() else {
-        return;
-    };
+    let Some(pr) = st.active_pr.clone() else { return };
     if pr.head.is_empty() || st.active_worktree.is_empty() {
         return;
     }
@@ -2646,6 +2127,7 @@ fn submit_push(st: &mut State, tx: &Sender<Job>, force: bool) {
     );
 }
 
+
 /// Select the file another tool asked us to show, once we can.
 ///
 /// The request can arrive before the edit list has loaded, so it is held and
@@ -2666,12 +2148,7 @@ fn opening_checked_out_pr(st: &mut State, tx: &std::sync::mpsc::Sender<Job>) -> 
     if st.busy.contains("active") || st.busy.contains("worktree") {
         return true; // already on its way
     }
-    let Some(pr) = st
-        .prs
-        .iter()
-        .find(|p| p.category == Category::CheckedOut)
-        .cloned()
-    else {
+    let Some(pr) = st.prs.iter().find(|p| p.category == Category::CheckedOut).cloned() else {
         // The list may simply not have arrived yet.
         return st.busy.contains("prs");
     };
@@ -2681,9 +2158,7 @@ fn opening_checked_out_pr(st: &mut State, tx: &std::sync::mpsc::Sender<Job>) -> 
 }
 
 pub fn try_open_pending_file(st: &mut State, tx: &std::sync::mpsc::Sender<Job>) {
-    let Some(wanted) = st.pending_open_file.clone() else {
-        return;
-    };
+    let Some(wanted) = st.pending_open_file.clone() else { return };
     if st.active_pr.is_none() && opening_checked_out_pr(st, tx) {
         return;
     }
@@ -2734,11 +2209,7 @@ pub fn try_open_pending_edits(st: &mut State, tx: &std::sync::mpsc::Sender<Job>)
         return;
     }
     st.pending_open_edits = false;
-    st.focus = if st.edit_files.is_empty() {
-        Focus::Files
-    } else {
-        Focus::Edits
-    };
+    st.focus = if st.edit_files.is_empty() { Focus::Files } else { Focus::Edits };
 }
 
 /// Select the commit another tool asked for, once the PR holding it is loaded.
@@ -2747,9 +2218,7 @@ pub fn try_open_pending_edits(st: &mut State, tx: &std::sync::mpsc::Sender<Job>)
 /// before (or instead of) a PR being opened, and dropping it would make the
 /// caller's Enter do nothing at all.
 pub fn try_open_pending_commit(st: &mut State, tx: &Sender<Job>) {
-    let Some(wanted) = st.pending_open_commit.clone() else {
-        return;
-    };
+    let Some(wanted) = st.pending_open_commit.clone() else { return };
     let named = wanted.join(" ");
     if st.active_pr.is_none() {
         if opening_checked_out_pr(st, tx) {
@@ -2776,7 +2245,8 @@ pub fn try_open_pending_commit(st: &mut State, tx: &Sender<Job>) {
             // The cursor lands on the newest of them, which is the top of the
             // range as the pane lists it.
             st.commit_idx = found.iter().copied().min().unwrap_or(first);
-            st.commit_selected = found.iter().map(|&i| st.commits[i].oid.clone()).collect();
+            st.commit_selected =
+                found.iter().map(|&i| st.commits[i].oid.clone()).collect();
             apply_commit_selection(st, tx);
         }
         None => {
@@ -2792,17 +2262,7 @@ pub fn try_open_pending_commit(st: &mut State, tx: &Sender<Job>) {
             let wt = st.active_worktree.clone();
             let ignore_ws = st.ignore_whitespace;
             let history = st.commit_history;
-            submit(
-                st,
-                tx,
-                Job::LoadCommitDiff {
-                    wt,
-                    first,
-                    last,
-                    ignore_ws,
-                    history,
-                },
-            );
+            submit(st, tx, Job::LoadCommitDiff { wt, first, last, ignore_ws, history });
         }
     }
 }
@@ -2854,24 +2314,15 @@ fn files_the_diff_shows(
     diff: &std::collections::HashMap<String, Vec<String>>,
     viewed: &std::collections::HashMap<String, bool>,
 ) -> Vec<FileEntry> {
-    let mut kept: Vec<FileEntry> = files
-        .into_iter()
-        .filter(|f| diff.contains_key(&f.path))
-        .collect();
+    let mut kept: Vec<FileEntry> = files.into_iter().filter(|f| diff.contains_key(&f.path)).collect();
     let known: std::collections::HashSet<&str> = kept.iter().map(|f| f.path.as_str()).collect();
-    let mut extra: Vec<&String> = diff
-        .keys()
-        .filter(|p| !known.contains(p.as_str()))
-        .collect();
+    let mut extra: Vec<&String> = diff.keys().filter(|p| !known.contains(p.as_str())).collect();
     extra.sort();
     // `viewed` decides, not `false`: this runs again on every edits reload, and
     // a mark made since would come back undone every time.
     let extra: Vec<FileEntry> = extra
         .into_iter()
-        .map(|p| FileEntry {
-            path: p.clone(),
-            viewed: *viewed.get(p).unwrap_or(&false),
-        })
+        .map(|p| FileEntry { path: p.clone(), viewed: *viewed.get(p).unwrap_or(&false) })
         .collect();
     kept.extend(extra);
     kept
@@ -2915,20 +2366,10 @@ mod tests {
         let raw = "diff --git a/f b/f\nindex 1..2 100644\n--- a/f\n+++ b/f\n\
                    @@ -1,4 +1,5 @@\n keep\n-old\n+new\n+extra\n tail\n";
         let mut st = State::default();
-        st.files = vec![FileEntry {
-            path: "f".into(),
-            viewed: false,
-        }];
-        st.tree = vec![TreeRow::File {
-            depth: 0,
-            name: "f".into(),
-            index: 0,
-        }];
+        st.files = vec![FileEntry { path: "f".into(), viewed: false }];
+        st.tree = vec![TreeRow::File { depth: 0, name: "f".into(), index: 0 }];
         let (d, i) = crate::diff::parse_diff(raw);
-        st.hunks_by_file = d
-            .iter()
-            .map(|(p, l)| (p.clone(), compute_hunks(l)))
-            .collect();
+        st.hunks_by_file = d.iter().map(|(p, l)| (p.clone(), compute_hunks(l))).collect();
         (st.diff_by_file, st.info_by_file) = (d, i);
         st
     }
@@ -2945,11 +2386,7 @@ mod tests {
         toggle_side_by_side(&mut st);
         assert!(st.side_by_side);
         let rows = crate::diff::side_by_side(&lines);
-        assert_eq!(
-            rows[st.diff_scroll].right,
-            Some(extra),
-            "the same line tops the view"
-        );
+        assert_eq!(rows[st.diff_scroll].right, Some(extra), "the same line tops the view");
 
         toggle_side_by_side(&mut st);
         assert!(!st.side_by_side);
@@ -2970,27 +2407,16 @@ mod tests {
         st.edit_files = vec![edit("f")];
         crate::tree::rebuild_edits(&mut st);
         st.focus = Focus::Edits;
-        let at = lines
-            .iter()
-            .position(|l| l == "+new")
-            .expect("the added line");
+        let at = lines.iter().position(|l| l == "+new").expect("the added line");
         st.diff_scroll = at;
 
         toggle_side_by_side(&mut st);
         assert!(st.side_by_side);
-        assert_eq!(
-            st.diff_scroll,
-            crate::diff::sbs_row_by_line(&rows, lines.len())[at]
-        );
+        assert_eq!(st.diff_scroll, crate::diff::sbs_row_by_line(&rows, lines.len())[at]);
 
         toggle_side_by_side(&mut st);
         assert!(!st.side_by_side);
-        assert_eq!(
-            st.diff_scroll,
-            rows[crate::diff::sbs_row_by_line(&rows, lines.len())[at]]
-                .line()
-                .unwrap()
-        );
+        assert_eq!(st.diff_scroll, rows[crate::diff::sbs_row_by_line(&rows, lines.len())[at]].line().unwrap());
     }
 
     /// Enter on a folder folds it, the way it does in the Files pane. A folder
@@ -3000,10 +2426,7 @@ mod tests {
         let mut st = State::default();
         st.edit_files = ["src/a.rs", "src/b.rs"]
             .iter()
-            .map(|p| EditEntry {
-                path: p.to_string(),
-                kind: EditKind::Modified,
-            })
+            .map(|p| EditEntry { path: p.to_string(), kind: EditKind::Modified })
             .collect();
         crate::tree::rebuild_edits(&mut st);
         st.edit_idx = st
@@ -3063,10 +2486,7 @@ mod tests {
         };
         assert!(*failed);
         assert!(lines.iter().any(|l| l.contains("b:2")), "{lines:?}");
-        assert!(
-            lines.iter().any(|l| l.contains("archive.jsonl")),
-            "{lines:?}"
-        );
+        assert!(lines.iter().any(|l| l.contains("archive.jsonl")), "{lines:?}");
     }
 
     /// A branch with local commits touches files the PR has never seen; the
@@ -3075,14 +2495,8 @@ mod tests {
     #[test]
     fn the_tree_lists_what_the_diff_touches_and_only_that() {
         let pr_files = vec![
-            FileEntry {
-                path: "src/a.rs".into(),
-                viewed: true,
-            },
-            FileEntry {
-                path: "src/b.rs".into(),
-                viewed: false,
-            },
+            FileEntry { path: "src/a.rs".into(), viewed: true },
+            FileEntry { path: "src/b.rs".into(), viewed: false },
         ];
         let mut diff = std::collections::HashMap::new();
         diff.insert("src/a.rs".to_string(), vec![]);
@@ -3096,19 +2510,9 @@ mod tests {
 
         let files = files_the_diff_shows(pr_files, &diff, &viewed);
         let paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
-        assert_eq!(
-            paths,
-            ["src/a.rs", "src/c.rs", "src/z.rs"],
-            "src/b.rs has nothing to show"
-        );
-        assert!(
-            files[0].viewed,
-            "the PR's own entries keep their viewed state"
-        );
-        assert!(
-            !files.iter().any(|f| f.path == "src/a.rs" && !f.viewed),
-            "and are not doubled"
-        );
+        assert_eq!(paths, ["src/a.rs", "src/c.rs", "src/z.rs"], "src/b.rs has nothing to show");
+        assert!(files[0].viewed, "the PR's own entries keep their viewed state");
+        assert!(!files.iter().any(|f| f.path == "src/a.rs" && !f.viewed), "and are not doubled");
         assert!(files[2].viewed, "src/z.rs");
         assert!(!files[1].viewed, "src/c.rs was never marked");
     }
@@ -3119,31 +2523,16 @@ mod tests {
     #[test]
     fn a_mark_github_gave_us_goes_when_a_local_commit_changes_the_file() {
         let mut files = vec![
-            FileEntry {
-                path: "touched.rs".into(),
-                viewed: true,
-            },
-            FileEntry {
-                path: "untouched.rs".into(),
-                viewed: true,
-            },
-            FileEntry {
-                path: "never_viewed.rs".into(),
-                viewed: false,
-            },
+            FileEntry { path: "touched.rs".into(), viewed: true },
+            FileEntry { path: "untouched.rs".into(), viewed: true },
+            FileEntry { path: "never_viewed.rs".into(), viewed: false },
         ];
         let stale: std::collections::HashSet<String> =
-            ["touched.rs".to_string(), "never_viewed.rs".to_string()]
-                .into_iter()
-                .collect();
+            ["touched.rs".to_string(), "never_viewed.rs".to_string()].into_iter().collect();
 
         let none = std::collections::HashSet::new();
         let fresh = std::collections::HashMap::new();
-        assert_eq!(
-            clear_stale_marks(&mut files, &stale, &none, &fresh),
-            1,
-            "only a mark it had counts"
-        );
+        assert_eq!(clear_stale_marks(&mut files, &stale, &none, &fresh), 1, "only a mark it had counts");
         assert!(!files[0].viewed);
         assert!(files[1].viewed, "nothing local touched it");
         assert!(!files[2].viewed);
@@ -3154,19 +2543,12 @@ mod tests {
     /// version, so it stands.
     #[test]
     fn a_mark_made_in_the_session_survives_the_reload_after_a_local_commit() {
-        let mut files = vec![FileEntry {
-            path: "edited.rs".into(),
-            viewed: true,
-        }];
-        let stale: std::collections::HashSet<String> =
-            ["edited.rs".to_string()].into_iter().collect();
+        let mut files = vec![FileEntry { path: "edited.rs".into(), viewed: true }];
+        let stale: std::collections::HashSet<String> = ["edited.rs".to_string()].into_iter().collect();
         let marked_here: std::collections::HashSet<String> = stale.clone();
         let known = std::collections::HashMap::new();
 
-        assert_eq!(
-            clear_stale_marks(&mut files, &stale, &marked_here, &known),
-            0
-        );
+        assert_eq!(clear_stale_marks(&mut files, &stale, &marked_here, &known), 0);
         assert!(files[0].viewed);
     }
 
@@ -3176,33 +2558,17 @@ mod tests {
     fn a_new_commit_leaves_a_viewed_file_partly_seen() {
         let mut st = State::default();
         let diff = |lines: &[&str]| -> std::collections::HashMap<String, Vec<String>> {
-            [(
-                "a.rs".to_string(),
-                lines.iter().map(|l| l.to_string()).collect(),
-            )]
-            .into_iter()
-            .collect()
+            [("a.rs".to_string(), lines.iter().map(|l| l.to_string()).collect())].into_iter().collect()
         };
-        set_diff(
-            &mut st,
-            diff(&["@@ -1,3 +1,3 @@", " a", "-b", "+c", " d"]),
-            Default::default(),
-        );
+        set_diff(&mut st, diff(&["@@ -1,3 +1,3 @@", " a", "-b", "+c", " d"]), Default::default());
         record_seen(&mut st, "a.rs", true);
         assert!(st.partial_paths.is_empty(), "everything on screen is seen");
 
-        set_diff(
-            &mut st,
-            diff(&["@@ -1,3 +1,4 @@", " a", "-b", "+c", " d", "+e"]),
-            Default::default(),
-        );
+        set_diff(&mut st, diff(&["@@ -1,3 +1,4 @@", " a", "-b", "+c", " d", "+e"]), Default::default());
         assert!(st.partial_paths.contains("a.rs"));
 
         record_seen(&mut st, "a.rs", false);
-        assert!(
-            st.seen_lines.is_empty(),
-            "an unmark asks for the whole file again"
-        );
+        assert!(st.seen_lines.is_empty(), "an unmark asks for the whole file again");
         assert!(st.partial_paths.is_empty());
     }
 
@@ -3210,43 +2576,23 @@ mod tests {
     /// already showed it unviewed, and the status has nothing new to report.
     #[test]
     fn a_stale_mark_cleared_before_is_not_counted_again() {
-        let mut files = vec![FileEntry {
-            path: "touched.rs".into(),
-            viewed: true,
-        }];
-        let stale: std::collections::HashSet<String> =
-            ["touched.rs".to_string()].into_iter().collect();
-        let known: std::collections::HashMap<String, bool> =
-            [("touched.rs".to_string(), false)].into_iter().collect();
+        let mut files = vec![FileEntry { path: "touched.rs".into(), viewed: true }];
+        let stale: std::collections::HashSet<String> = ["touched.rs".to_string()].into_iter().collect();
+        let known: std::collections::HashMap<String, bool> = [("touched.rs".to_string(), false)].into_iter().collect();
 
-        assert_eq!(
-            clear_stale_marks(
-                &mut files,
-                &stale,
-                &std::collections::HashSet::new(),
-                &known
-            ),
-            0
-        );
+        assert_eq!(clear_stale_marks(&mut files, &stale, &std::collections::HashSet::new(), &known), 0);
         assert!(!files[0].viewed, "the mark still goes");
     }
 
     fn branch(name: &str) -> Pr {
-        Pr {
-            number: Pr::branch_number(name),
-            head: name.into(),
-            category: Category::Branch,
-            ..pr(0)
-        }
+        Pr { number: Pr::branch_number(name), head: name.into(), category: Category::Branch, ..pr(0) }
     }
 
     #[test]
     fn o_with_a_branch_name_fetches_the_branch() {
         let (tx, rx) = std::sync::mpsc::channel();
         let mut st = State::default();
-        st.overlay = Overlay::PrNumber {
-            ta: TextArea::new("gvdn/fix-x"),
-        };
+        st.overlay = Overlay::PrNumber { ta: TextArea::new("gvdn/fix-x") };
         confirm_pr_number(&mut st, &tx);
         let jobs: Vec<Job> = rx.try_iter().collect();
         assert!(matches!(&jobs[..], [Job::LoadBranch { branch, .. }] if branch == "gvdn/fix-x"));
@@ -3258,24 +2604,11 @@ mod tests {
         let mut st = State::default();
         st.prs = vec![pr(1)];
         apply_msg(&mut st, Msg::ExtraPr(branch("main")), &tx);
-        apply_msg(
-            &mut st,
-            Msg::ExtraPr(Pr {
-                number: 9,
-                category: Category::Other,
-                ..pr(9)
-            }),
-            &tx,
-        );
+        apply_msg(&mut st, Msg::ExtraPr(Pr { number: 9, category: Category::Other, ..pr(9) }), &tx);
         let order: Vec<Category> = st.prs.iter().map(|p| p.category).collect();
-        assert_eq!(
-            order,
-            [Category::CheckedOut, Category::Other, Category::Branch]
-        );
+        assert_eq!(order, [Category::CheckedOut, Category::Other, Category::Branch]);
         assert_eq!(st.prs[st.pr_idx].number, 9);
-        assert!(rx
-            .try_iter()
-            .any(|j| matches!(j, Job::OpenBranch { branch, .. } if branch == "main")));
+        assert!(rx.try_iter().any(|j| matches!(j, Job::OpenBranch { branch, .. } if branch == "main")));
     }
 
     /// The default branch lists its recent history, and a review of all of
@@ -3299,18 +2632,11 @@ mod tests {
             history,
         };
         apply_msg(&mut st, msg(true), &tx);
-        assert_eq!(
-            st.commit_selected,
-            ["new".to_string()].into_iter().collect()
-        );
+        assert_eq!(st.commit_selected, ["new".to_string()].into_iter().collect());
         assert!(st.status.starts_with("main · "));
 
         apply_msg(&mut st, msg(false), &tx);
-        assert_eq!(
-            st.commit_selected.len(),
-            2,
-            "a branch of its own work starts on all of it"
-        );
+        assert_eq!(st.commit_selected.len(), 2, "a branch of its own work starts on all of it");
     }
 
     #[test]
@@ -3333,34 +2659,12 @@ mod tests {
         let (tx, _rx) = std::sync::mpsc::channel();
         let mut st = State::default();
         st.active_pr = Some(branch("main"));
-        let lines: Vec<String> = ["@@ -1 +1 @@", "-a", "+b"]
-            .iter()
-            .map(|l| l.to_string())
-            .collect();
-        let keys: std::collections::HashSet<u64> = crate::seen::line_keys(&lines)
-            .into_iter()
-            .flatten()
-            .collect();
+        let lines: Vec<String> = ["@@ -1 +1 @@", "-a", "+b"].iter().map(|l| l.to_string()).collect();
+        let keys: std::collections::HashSet<u64> = crate::seen::line_keys(&lines).into_iter().flatten().collect();
         st.seen_lines.insert("x.rs".into(), keys);
-        let diff = [
-            ("x.rs".to_string(), lines.clone()),
-            ("y.rs".to_string(), lines),
-        ]
-        .into_iter()
-        .collect();
-        apply_msg(
-            &mut st,
-            Msg::CommitDiff {
-                diff,
-                info: Default::default(),
-            },
-            &tx,
-        );
-        let viewed: Vec<(&str, bool)> = st
-            .files
-            .iter()
-            .map(|f| (f.path.as_str(), f.viewed))
-            .collect();
+        let diff = [("x.rs".to_string(), lines.clone()), ("y.rs".to_string(), lines)].into_iter().collect();
+        apply_msg(&mut st, Msg::CommitDiff { diff, info: Default::default() }, &tx);
+        let viewed: Vec<(&str, bool)> = st.files.iter().map(|f| (f.path.as_str(), f.viewed)).collect();
         assert_eq!(viewed, [("x.rs", true), ("y.rs", false)]);
     }
 
@@ -3373,40 +2677,20 @@ mod tests {
         st.active_pr = Some(pr(7));
         st.pr_paths = ["on_pr.rs".to_string()].into_iter().collect();
         st.files = vec![
-            FileEntry {
-                path: "on_pr.rs".into(),
-                viewed: false,
-            },
-            FileEntry {
-                path: "local.rs".into(),
-                viewed: false,
-            },
+            FileEntry { path: "on_pr.rs".into(), viewed: false },
+            FileEntry { path: "local.rs".into(), viewed: false },
         ];
         st.tree = vec![
-            TreeRow::File {
-                index: 0,
-                depth: 0,
-                name: "on_pr.rs".into(),
-            },
-            TreeRow::File {
-                index: 1,
-                depth: 0,
-                name: "local.rs".into(),
-            },
+            TreeRow::File { index: 0, depth: 0, name: "on_pr.rs".into() },
+            TreeRow::File { index: 1, depth: 0, name: "local.rs".into() },
         ];
 
         st.file_idx = 1;
         mark_viewed(&mut st, &tx);
         assert!(st.files[1].viewed, "the mark still lands");
         assert_eq!(st.viewed_by_path.get("local.rs"), Some(&true));
-        assert!(
-            rx.try_iter().next().is_none(),
-            "and nothing was sent to GitHub"
-        );
-        assert!(
-            st.viewed_inflight.is_empty(),
-            "so there is nothing to revert"
-        );
+        assert!(rx.try_iter().next().is_none(), "and nothing was sent to GitHub");
+        assert!(st.viewed_inflight.is_empty(), "so there is nothing to revert");
 
         st.file_idx = st
             .tree
@@ -3416,8 +2700,7 @@ mod tests {
         mark_viewed(&mut st, &tx);
         let jobs: Vec<Job> = rx.try_iter().collect();
         assert!(
-            jobs.iter()
-                .any(|j| matches!(j, Job::MarkViewed { path, .. } if path == "on_pr.rs")),
+            jobs.iter().any(|j| matches!(j, Job::MarkViewed { path, .. } if path == "on_pr.rs")),
             "a file the PR has goes to the API as before"
         );
     }
@@ -3429,30 +2712,14 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let mut st = State::default();
         st.active_pr = Some(pr(7));
-        st.pr_paths = ["a.rs".to_string(), "b.rs".to_string()]
-            .into_iter()
-            .collect();
+        st.pr_paths = ["a.rs".to_string(), "b.rs".to_string()].into_iter().collect();
         st.files = vec![
-            FileEntry {
-                path: "a.rs".into(),
-                viewed: false,
-            },
-            FileEntry {
-                path: "b.rs".into(),
-                viewed: false,
-            },
+            FileEntry { path: "a.rs".into(), viewed: false },
+            FileEntry { path: "b.rs".into(), viewed: false },
         ];
         st.tree = vec![
-            TreeRow::File {
-                index: 0,
-                depth: 0,
-                name: "a.rs".into(),
-            },
-            TreeRow::File {
-                index: 1,
-                depth: 0,
-                name: "b.rs".into(),
-            },
+            TreeRow::File { index: 0, depth: 0, name: "a.rs".into() },
+            TreeRow::File { index: 1, depth: 0, name: "b.rs".into() },
         ];
 
         for i in 0..2 {
@@ -3466,26 +2733,12 @@ mod tests {
         assert_eq!(rx.try_iter().count(), 2);
         assert_eq!(st.viewed_inflight.len(), 2);
 
-        apply_msg(
-            &mut st,
-            Msg::Error {
-                kind: "viewed".into(),
-                msg: "boom".into(),
-            },
-            &tx,
-        );
+        apply_msg(&mut st, Msg::Error { kind: "viewed".into(), msg: "boom".into() }, &tx);
         assert!(!st.files[0].viewed, "the refused mark is reverted");
         assert!(st.files[1].viewed, "the queued mark stands");
         assert!(st.busy.contains("viewed"));
 
-        apply_msg(
-            &mut st,
-            Msg::ViewedOk {
-                paths: vec!["b.rs".into()],
-                viewed: true,
-            },
-            &tx,
-        );
+        apply_msg(&mut st, Msg::ViewedOk { paths: vec!["b.rs".into()], viewed: true }, &tx);
         assert!(st.files[1].viewed);
         assert!(!st.busy.contains("viewed"));
     }
@@ -3498,26 +2751,14 @@ mod tests {
         let mut st = State::default();
         st.active_pr = Some(pr(7));
         st.active_worktree = "/tmp/wt".into();
-        let scan = |head: &str| {
-            Msg::Edits(crate::api::Edits {
-                head: head.into(),
-                ..Default::default()
-            })
-        };
+        let scan = |head: &str| Msg::Edits(crate::api::Edits { head: head.into(), ..Default::default() });
 
         apply_msg(&mut st, scan("aaa"), &tx);
         apply_msg(&mut st, scan("aaa"), &tx);
-        assert_eq!(
-            rx.try_iter().count(),
-            0,
-            "the first scan and a same HEAD read nothing"
-        );
+        assert_eq!(rx.try_iter().count(), 0, "the first scan and a same HEAD read nothing");
 
         apply_msg(&mut st, scan("bbb"), &tx);
-        assert!(matches!(
-            rx.try_iter().collect::<Vec<_>>()[..],
-            [Job::LoadActive { .. }]
-        ));
+        assert!(matches!(rx.try_iter().collect::<Vec<_>>()[..], [Job::LoadActive { .. }]));
     }
 
     /// git decides what is staged, so the jump waits for the reload the stage
@@ -3551,10 +2792,7 @@ mod tests {
         );
         assert!(!st.stage_advance);
         assert!(
-            matches!(
-                st.edit_tree.get(st.edit_idx),
-                Some(TreeRow::File { index: 1, .. })
-            ),
+            matches!(st.edit_tree.get(st.edit_idx), Some(TreeRow::File { index: 1, .. })),
             "b.rs is what is left to stage"
         );
     }
@@ -3586,35 +2824,14 @@ mod tests {
         let mut st = State::default();
         st.active_pr = Some(pr(7));
         st.files = vec![
-            FileEntry {
-                path: "a.rs".into(),
-                viewed: false,
-            },
-            FileEntry {
-                path: "b.rs".into(),
-                viewed: true,
-            },
-            FileEntry {
-                path: "c.rs".into(),
-                viewed: false,
-            },
+            FileEntry { path: "a.rs".into(), viewed: false },
+            FileEntry { path: "b.rs".into(), viewed: true },
+            FileEntry { path: "c.rs".into(), viewed: false },
         ];
         st.tree = vec![
-            TreeRow::File {
-                index: 0,
-                depth: 0,
-                name: "a.rs".into(),
-            },
-            TreeRow::File {
-                index: 1,
-                depth: 0,
-                name: "b.rs".into(),
-            },
-            TreeRow::File {
-                index: 2,
-                depth: 0,
-                name: "c.rs".into(),
-            },
+            TreeRow::File { index: 0, depth: 0, name: "a.rs".into() },
+            TreeRow::File { index: 1, depth: 0, name: "b.rs".into() },
+            TreeRow::File { index: 2, depth: 0, name: "c.rs".into() },
         ];
 
         st.file_idx = 0;
@@ -3630,26 +2847,12 @@ mod tests {
         let mut st = State::default();
         st.active_pr = Some(pr(7));
         st.files = vec![
-            FileEntry {
-                path: "a.rs".into(),
-                viewed: true,
-            },
-            FileEntry {
-                path: "b.rs".into(),
-                viewed: false,
-            },
+            FileEntry { path: "a.rs".into(), viewed: true },
+            FileEntry { path: "b.rs".into(), viewed: false },
         ];
         st.tree = vec![
-            TreeRow::File {
-                index: 0,
-                depth: 0,
-                name: "a.rs".into(),
-            },
-            TreeRow::File {
-                index: 1,
-                depth: 0,
-                name: "b.rs".into(),
-            },
+            TreeRow::File { index: 0, depth: 0, name: "a.rs".into() },
+            TreeRow::File { index: 1, depth: 0, name: "b.rs".into() },
         ];
 
         st.file_idx = 0;
@@ -3696,16 +2899,8 @@ mod tests {
     }
 
     fn archive_overlay(comments: Vec<PendingComment>) -> Overlay {
-        let batch = crate::models::ArchiveBatch {
-            at: 10,
-            kind: "posted".into(),
-            comments,
-        };
-        Overlay::Archive {
-            batches: vec![batch],
-            idx: 0,
-            scroll: 0,
-        }
+        let batch = crate::models::ArchiveBatch { at: 10, kind: "posted".into(), comments };
+        Overlay::Archive { batches: vec![batch], idx: 0, scroll: 0 }
     }
 
     /// An archived comment carries the id of a comment that is gone. Restored
@@ -3725,11 +2920,7 @@ mod tests {
         assert!(matches!(st.overlay, Overlay::None));
         let paths: Vec<&str> = st.pending.iter().map(|c| c.path.as_str()).collect();
         assert_eq!(paths, vec!["a.rs", "b.rs", "c.rs"]);
-        assert!(
-            st.pending[1].comment_id.starts_with("local-"),
-            "{}",
-            st.pending[1].comment_id
-        );
+        assert!(st.pending[1].comment_id.starts_with("local-"), "{}", st.pending[1].comment_id);
         assert_eq!(rx.try_iter().count(), 0, "a local store needs no API call");
     }
 
@@ -3746,18 +2937,12 @@ mod tests {
         assert!(matches!(st.overlay, Overlay::None));
         assert!(st.busy.contains("pending"));
         let jobs: Vec<Job> = rx.try_iter().collect();
-        let [Job::RestorePending {
-            number, comments, ..
-        }] = jobs.as_slice()
-        else {
+        let [Job::RestorePending { number, comments, .. }] = jobs.as_slice() else {
             panic!("one restore job, got {}", jobs.len());
         };
         assert_eq!(*number, 7);
         assert_eq!(comments.len(), 2);
-        assert!(
-            comments.iter().all(|c| c.comment_id.is_empty()),
-            "GitHub assigns the ids"
-        );
+        assert!(comments.iter().all(|c| c.comment_id.is_empty()), "GitHub assigns the ids");
     }
 
     /// A GitHub-side draft is not ours to just forget: clearing the list alone
@@ -3774,9 +2959,7 @@ mod tests {
         assert!(st.pending.is_empty());
         let jobs: Vec<Job> = rx.try_iter().collect();
         assert_eq!(
-            jobs.iter()
-                .filter(|j| matches!(j, Job::DiscardPending { .. }))
-                .count(),
+            jobs.iter().filter(|j| matches!(j, Job::DiscardPending { .. })).count(),
             2,
             "one per draft"
         );
@@ -3802,13 +2985,11 @@ mod tests {
         );
         let jobs: Vec<Job> = rx.try_iter().collect();
         assert!(
-            jobs.iter()
-                .any(|j| matches!(j, Job::PushEdits { force: false, .. })),
+            jobs.iter().any(|j| matches!(j, Job::PushEdits { force: false, .. })),
             "plain, never forced"
         );
         assert!(
-            jobs.iter()
-                .any(|j| matches!(j, Job::LoadActive { wt, .. } if wt == "/tmp/wt")),
+            jobs.iter().any(|j| matches!(j, Job::LoadActive { wt, .. } if wt == "/tmp/wt")),
             "the commit list and the range diff hold the change now"
         );
     }
@@ -3831,10 +3012,7 @@ mod tests {
             &tx,
         );
         let jobs: Vec<Job> = rx.try_iter().collect();
-        assert!(
-            !jobs.iter().any(|j| matches!(j, Job::PushEdits { .. })),
-            "it waits for P"
-        );
+        assert!(!jobs.iter().any(|j| matches!(j, Job::PushEdits { .. })), "it waits for P");
         assert!(st.amended, "and P will ask about the lease");
     }
 
@@ -3870,13 +3048,7 @@ mod tests {
 
         push_edits(&mut st, &tx);
         assert!(
-            matches!(
-                st.overlay,
-                Overlay::Confirm {
-                    kind: ConfirmKind::ForcePush,
-                    ..
-                }
-            ),
+            matches!(st.overlay, Overlay::Confirm { kind: ConfirmKind::ForcePush, .. }),
             "it asked instead of pushing"
         );
         assert_eq!(rx.try_iter().count(), 0, "and nothing was sent");
@@ -3884,8 +3056,7 @@ mod tests {
         confirm_action(&mut st, &tx);
         let jobs: Vec<Job> = rx.try_iter().collect();
         assert!(
-            jobs.iter()
-                .any(|j| matches!(j, Job::PushEdits { force: true, .. })),
+            jobs.iter().any(|j| matches!(j, Job::PushEdits { force: true, .. })),
             "confirming sends the forced push"
         );
     }
@@ -3900,9 +3071,7 @@ mod tests {
         push_edits(&mut st, &tx);
         assert!(matches!(st.overlay, Overlay::None));
         let jobs: Vec<Job> = rx.try_iter().collect();
-        assert!(jobs
-            .iter()
-            .any(|j| matches!(j, Job::PushEdits { force: false, .. })));
+        assert!(jobs.iter().any(|j| matches!(j, Job::PushEdits { force: false, .. })));
     }
 
     /// The flag belongs to the branch we amended; carried over, it would force
@@ -3928,11 +3097,7 @@ mod tests {
         try_open_pending_edits(&mut st, &tx);
         assert_eq!(st.active_pr.as_ref().map(|p| p.number), Some(7));
         assert!(st.pending_open_edits, "the pane waits for the PR to land");
-        assert_ne!(
-            st.focus,
-            Focus::Edits,
-            "opening a PR takes the focus itself"
-        );
+        assert_ne!(st.focus, Focus::Edits, "opening a PR takes the focus itself");
         assert!(rx.try_iter().count() > 0);
 
         // Once it has loaded, the focus moves. Opening the PR cleared the
@@ -4007,15 +3172,8 @@ mod tests {
         st.pending_open_commit = Some(vec!["abc".into()]);
 
         try_open_pending_commit(&mut st, &tx);
-        assert_eq!(
-            st.active_pr.as_ref().map(|p| p.number),
-            Some(7),
-            "the checked-out one"
-        );
-        assert!(
-            st.local_mode,
-            "in place: this checkout is already on that branch"
-        );
+        assert_eq!(st.active_pr.as_ref().map(|p| p.number), Some(7), "the checked-out one");
+        assert!(st.local_mode, "in place: this checkout is already on that branch");
         assert_eq!(
             st.pending_open_commit.as_deref(),
             Some(&["abc".to_string()][..]),
@@ -4050,10 +3208,7 @@ mod tests {
         st.pending_open_commit = Some(vec!["abc".into()]);
 
         try_open_pending_commit(&mut st, &tx);
-        assert_eq!(
-            st.pending_open_commit.as_deref(),
-            Some(&["abc".to_string()][..])
-        );
+        assert_eq!(st.pending_open_commit.as_deref(), Some(&["abc".to_string()][..]));
         assert!(st.active_pr.is_none());
     }
 
@@ -4064,21 +3219,14 @@ mod tests {
         let (tx, _rx) = std::sync::mpsc::channel();
         let mut st = State::default();
         st.active_pr = Some(pr(1));
-        st.commits = vec![
-            commit("aaaaaaaaaaaa"),
-            commit("bbbbbbbbbbbb"),
-            commit("cccccccccccc"),
-        ];
+        st.commits = vec![commit("aaaaaaaaaaaa"), commit("bbbbbbbbbbbb"), commit("cccccccccccc")];
         st.pending_open_commit = Some(vec!["aaaaaaa".into(), "bbbbbbb".into()]);
 
         try_open_pending_commit(&mut st, &tx);
         assert_eq!(st.commit_selected.len(), 2, "both of them");
         assert!(st.commit_selected.contains("aaaaaaaaaaaa"));
         assert!(st.commit_selected.contains("bbbbbbbbbbbb"));
-        assert_eq!(
-            st.commit_idx, 0,
-            "the cursor sits on the newest of the range"
-        );
+        assert_eq!(st.commit_idx, 0, "the cursor sits on the newest of the range");
     }
 
     /// The manager holds abbreviated hashes; we hold full oids.
@@ -4107,11 +3255,7 @@ mod tests {
         st.active_pr = Some(pr(7)); // opening; its commits have not arrived
         st.pending_open_commit = Some(vec!["abc".into()]);
         try_open_pending_commit(&mut st, &tx);
-        assert_eq!(
-            st.pending_open_commit.as_deref(),
-            Some(&["abc".to_string()][..]),
-            "waiting"
-        );
+        assert_eq!(st.pending_open_commit.as_deref(), Some(&["abc".to_string()][..]), "waiting");
     }
 
     /// The commit list is what GitHub knows, which is what has been pushed. A
@@ -4130,8 +3274,7 @@ mod tests {
         assert!(st.status.contains("not pushed yet"), "{}", st.status);
         let jobs: Vec<Job> = rx.try_iter().collect();
         assert!(
-            jobs.iter()
-                .any(|j| matches!(j, Job::LoadCommitDiff { first, last, .. }
+            jobs.iter().any(|j| matches!(j, Job::LoadCommitDiff { first, last, .. }
                 if first == "ffffff" && last == "ffffff")),
             "the diff was asked for from the checkout"
         );
@@ -4148,23 +3291,15 @@ mod tests {
         toggle_whitespace(&mut st, &tx);
         assert!(st.ignore_whitespace);
         let jobs: Vec<Job> = rx.try_iter().collect();
-        assert!(jobs.iter().any(|j| matches!(
-            j,
-            Job::LoadActive {
-                ignore_ws: true,
-                ..
-            }
-        )));
+        assert!(jobs.iter().any(|j| matches!(j, Job::LoadActive { ignore_ws: true, .. })));
 
         st.busy.clear();
         st.commit_selected = ["bbbbbbbbbbbb".to_string()].into_iter().collect();
         toggle_whitespace(&mut st, &tx);
         assert!(!st.ignore_whitespace);
         let jobs: Vec<Job> = rx.try_iter().collect();
-        assert!(jobs.iter().any(
-            |j| matches!(j, Job::LoadCommitDiff { first, ignore_ws: false, .. }
-            if first == "bbbbbbbbbbbb")
-        ));
+        assert!(jobs.iter().any(|j| matches!(j, Job::LoadCommitDiff { first, ignore_ws: false, .. }
+            if first == "bbbbbbbbbbbb")));
     }
 
     /// A diff that shows every one of `paths`, which is what puts a file in
@@ -4177,34 +3312,18 @@ mod tests {
     fn merge_adds_edit_only_files_without_dups() {
         let mut st = State::default();
         st.pr_files = vec![
-            FileEntry {
-                path: "a.rs".into(),
-                viewed: true,
-            },
-            FileEntry {
-                path: "b.rs".into(),
-                viewed: false,
-            },
+            FileEntry { path: "a.rs".into(), viewed: true },
+            FileEntry { path: "b.rs".into(), viewed: false },
         ];
         st.diff_by_file = diff_of(&["a.rs", "b.rs"]);
         st.edit_files = vec![
-            EditEntry {
-                path: "b.rs".into(),
-                kind: EditKind::Modified,
-            }, // already a PR file
-            EditEntry {
-                path: "new.rs".into(),
-                kind: EditKind::Added,
-            }, // edit-only
+            EditEntry { path: "b.rs".into(), kind: EditKind::Modified }, // already a PR file
+            EditEntry { path: "new.rs".into(), kind: EditKind::Added },  // edit-only
         ];
         merge_edit_files_into_tree(&mut st);
         let paths: Vec<&str> = st.files.iter().map(|f| f.path.as_str()).collect();
         assert!(paths.contains(&"a.rs") && paths.contains(&"b.rs") && paths.contains(&"new.rs"));
-        assert_eq!(
-            st.files.iter().filter(|f| f.path == "b.rs").count(),
-            1,
-            "no duplicate"
-        );
+        assert_eq!(st.files.iter().filter(|f| f.path == "b.rs").count(), 1, "no duplicate");
         // Existing PR files keep their viewed flag.
         assert!(st.files.iter().find(|f| f.path == "a.rs").unwrap().viewed);
     }
@@ -4216,23 +3335,14 @@ mod tests {
     fn a_rebuild_keeps_the_marks_made_since_the_pr_loaded() {
         let mut st = State::default();
         st.pr_files = vec![
-            FileEntry {
-                path: "a.rs".into(),
-                viewed: false,
-            },
-            FileEntry {
-                path: "b.rs".into(),
-                viewed: true,
-            },
+            FileEntry { path: "a.rs".into(), viewed: false },
+            FileEntry { path: "b.rs".into(), viewed: true },
         ];
         st.diff_by_file = diff_of(&["a.rs", "b.rs"]);
         // Marked here, unmarked there, after the PR was loaded.
         st.viewed_by_path.insert("a.rs".into(), true);
         st.viewed_by_path.insert("b.rs".into(), false);
-        st.edit_files = vec![EditEntry {
-            path: "a.rs".into(),
-            kind: EditKind::Modified,
-        }];
+        st.edit_files = vec![EditEntry { path: "a.rs".into(), kind: EditKind::Modified }];
 
         merge_edit_files_into_tree(&mut st);
         let viewed = |p: &str| st.files.iter().find(|f| f.path == p).unwrap().viewed;
@@ -4244,10 +3354,7 @@ mod tests {
     #[test]
     fn a_rebuild_falls_back_to_what_the_pr_said() {
         let mut st = State::default();
-        st.pr_files = vec![FileEntry {
-            path: "a.rs".into(),
-            viewed: true,
-        }];
+        st.pr_files = vec![FileEntry { path: "a.rs".into(), viewed: true }];
         st.diff_by_file = diff_of(&["a.rs"]);
         merge_edit_files_into_tree(&mut st);
         assert!(st.files[0].viewed);
@@ -4259,27 +3366,14 @@ mod tests {
     fn a_pr_file_the_checkout_no_longer_changes_is_dropped() {
         let mut st = State::default();
         st.pr_files = vec![
-            FileEntry {
-                path: "kept.rs".into(),
-                viewed: false,
-            },
-            FileEntry {
-                path: "dropped.rs".into(),
-                viewed: true,
-            },
+            FileEntry { path: "kept.rs".into(), viewed: false },
+            FileEntry { path: "dropped.rs".into(), viewed: true },
         ];
         st.diff_by_file = diff_of(&["kept.rs"]);
-        st.edit_files = vec![EditEntry {
-            path: "uncommitted.rs".into(),
-            kind: EditKind::Added,
-        }];
+        st.edit_files = vec![EditEntry { path: "uncommitted.rs".into(), kind: EditKind::Added }];
         merge_edit_files_into_tree(&mut st);
         let paths: Vec<&str> = st.files.iter().map(|f| f.path.as_str()).collect();
-        assert_eq!(
-            paths,
-            ["kept.rs", "uncommitted.rs"],
-            "a pending edit stays, with no diff yet"
-        );
+        assert_eq!(paths, ["kept.rs", "uncommitted.rs"], "a pending edit stays, with no diff yet");
     }
 
     #[test]
@@ -4288,22 +3382,14 @@ mod tests {
         st.active_pr = Some(pr(7));
         st.pending = vec![
             PendingComment {
-                path: "x.rs".into(),
-                body: "fix this".into(),
-                line: 10,
-                side: "RIGHT".into(),
-                comment_id: String::new(),
-                start_line: None,
-                start_side: String::new(),
+                path: "x.rs".into(), body: "fix this".into(), line: 10,
+                side: "RIGHT".into(), comment_id: String::new(),
+                start_line: None, start_side: String::new(),
             },
             PendingComment {
-                path: "y.rs".into(),
-                body: "and that".into(),
-                line: 5,
-                side: "RIGHT".into(),
-                comment_id: String::new(),
-                start_line: Some(3),
-                start_side: "RIGHT".into(),
+                path: "y.rs".into(), body: "and that".into(), line: 5,
+                side: "RIGHT".into(), comment_id: String::new(),
+                start_line: Some(3), start_side: "RIGHT".into(),
             },
         ];
         let p = build_review_prompt(&st, "overall note");
@@ -4322,30 +3408,21 @@ mod tests {
         let lines: Vec<String> = std::iter::once("@@ -1,20 +1,20 @@".to_string())
             .chain((1..=20).map(|i| format!(" line{i}")))
             .collect();
-        let info: Vec<(Option<i64>, Option<i64>)> = std::iter::once((None, None))
-            .chain((1..=20).map(|i| (Some(i), Some(i))))
-            .collect();
+        let info: Vec<(Option<i64>, Option<i64>)> =
+            std::iter::once((None, None)).chain((1..=20).map(|i| (Some(i), Some(i)))).collect();
         st.diff_by_file.insert("x.rs".into(), lines);
         st.info_by_file.insert("x.rs".into(), info);
         st.hunks_by_file.insert("x.rs".into(), vec![(0, 21)]);
         st.pending = vec![
             PendingComment {
-                path: "x.rs".into(),
-                body: "fix".into(),
-                line: 10,
-                side: "RIGHT".into(),
-                comment_id: String::new(),
-                start_line: None,
-                start_side: String::new(),
+                path: "x.rs".into(), body: "fix".into(), line: 10,
+                side: "RIGHT".into(), comment_id: String::new(),
+                start_line: None, start_side: String::new(),
             },
             PendingComment {
-                path: "x.rs".into(),
-                body: "range".into(),
-                line: 16,
-                side: "RIGHT".into(),
-                comment_id: String::new(),
-                start_line: Some(14),
-                start_side: "RIGHT".into(),
+                path: "x.rs".into(), body: "range".into(), line: 16,
+                side: "RIGHT".into(), comment_id: String::new(),
+                start_line: Some(14), start_side: "RIGHT".into(),
             },
         ];
         let p = build_review_prompt(&st, "");
@@ -4364,32 +3441,13 @@ mod tests {
     fn a_pending_file_is_found_by_its_path() {
         let mut st = State::default();
         st.edit_files = vec![
-            EditEntry {
-                path: "src/a.rs".into(),
-                kind: EditKind::Modified,
-            },
-            EditEntry {
-                path: "src/b.rs".into(),
-                kind: EditKind::Added,
-            },
+            EditEntry { path: "src/a.rs".into(), kind: EditKind::Modified },
+            EditEntry { path: "src/b.rs".into(), kind: EditKind::Added },
         ];
         st.edit_tree = vec![
-            TreeRow::Dir {
-                depth: 0,
-                name: "src".into(),
-                path: "src".into(),
-                collapsed: false,
-            },
-            TreeRow::File {
-                depth: 1,
-                name: "a.rs".into(),
-                index: 0,
-            },
-            TreeRow::File {
-                depth: 1,
-                name: "b.rs".into(),
-                index: 1,
-            },
+            TreeRow::Dir { depth: 0, name: "src".into(), path: "src".into(), collapsed: false },
+            TreeRow::File { depth: 1, name: "a.rs".into(), index: 0 },
+            TreeRow::File { depth: 1, name: "b.rs".into(), index: 1 },
         ];
         assert_eq!(find_edit_row(&st, "src/a.rs"), Some(1));
         assert_eq!(find_edit_row(&st, "src/b.rs"), Some(2));
@@ -4403,27 +3461,13 @@ mod tests {
     fn a_file_that_is_not_modified_clears_the_request() {
         let (tx, _rx) = std::sync::mpsc::channel();
         let mut st = State::default();
-        st.edit_files = vec![EditEntry {
-            path: "src/a.rs".into(),
-            kind: EditKind::Modified,
-        }];
-        st.edit_tree = vec![TreeRow::File {
-            depth: 0,
-            name: "a.rs".into(),
-            index: 0,
-        }];
+        st.edit_files = vec![EditEntry { path: "src/a.rs".into(), kind: EditKind::Modified }];
+        st.edit_tree = vec![TreeRow::File { depth: 0, name: "a.rs".into(), index: 0 }];
         st.pending_open_file = Some("src/untouched.rs".into());
 
         try_open_pending_file(&mut st, &tx);
-        assert!(
-            st.pending_open_file.is_none(),
-            "it gave up rather than looping"
-        );
-        assert!(
-            st.status.contains("no uncommitted changes"),
-            "{}",
-            st.status
-        );
+        assert!(st.pending_open_file.is_none(), "it gave up rather than looping");
+        assert!(st.status.contains("no uncommitted changes"), "{}", st.status);
     }
 
     /// Arriving before the list has loaded must hold the request, not drop it.
@@ -4433,10 +3477,6 @@ mod tests {
         let mut st = State::default();
         st.pending_open_file = Some("src/a.rs".into());
         try_open_pending_file(&mut st, &tx);
-        assert_eq!(
-            st.pending_open_file.as_deref(),
-            Some("src/a.rs"),
-            "still waiting"
-        );
+        assert_eq!(st.pending_open_file.as_deref(), Some("src/a.rs"), "still waiting");
     }
 }

@@ -14,19 +14,13 @@ use ratatui::crossterm::event::{
 use ratatui::crossterm::execute;
 use ratatui::layout::Rect;
 
-use crate::models::{
-    CodePane, CodeSelect, CommitKind, Focus, Overlay, State, TextSelect, TreeRow, SUBMIT_CHOICES,
-};
+use crate::models::{CodePane, CodeSelect, CommitKind, Focus, Overlay, State, TextSelect, TreeRow, SUBMIT_CHOICES};
 use crate::navigation as nav;
 use crate::textbuffer::{self, TextArea};
 use crate::worker::{Job, Msg};
 use crate::{api, controller, editor, theme, ui, worker};
 
-pub fn run(
-    open_file: Option<String>,
-    open_commit: Option<Vec<String>>,
-    open_edits: bool,
-) -> Result<()> {
+pub fn run(open_file: Option<String>, open_commit: Option<Vec<String>>, open_edits: bool) -> Result<()> {
     // Ask the terminal for its background before anything else reads the tty.
     theme::init_appearance(match theme::forced_appearance() {
         Some(_) => None,
@@ -41,12 +35,7 @@ pub fn run(
         EnableFocusChange,
     );
     let result = event_loop(&mut terminal, open_file, open_commit, open_edits);
-    let _ = execute!(
-        stdout(),
-        PopKeyboardEnhancementFlags,
-        DisableMouseCapture,
-        DisableFocusChange
-    );
+    let _ = execute!(stdout(), PopKeyboardEnhancementFlags, DisableMouseCapture, DisableFocusChange);
     ratatui::restore();
     result
 }
@@ -104,7 +93,8 @@ fn event_loop(
         while let Ok(req) = ipc_rx.try_recv() {
             match req {
                 crate::ipc::Request::Open(file) => {
-                    st.pending_open_file = Some(crate::ipc::relative_to(&st.repo_root, &file));
+                    st.pending_open_file =
+                        Some(crate::ipc::relative_to(&st.repo_root, &file));
                     // The request came from another window, so bring ours forward.
                     editor::focus_self();
                 }
@@ -168,9 +158,7 @@ fn event_loop(
         let area = size_rect(terminal);
         match event::poll(Duration::from_millis(80)) {
             Ok(true) => match event::read() {
-                Ok(Event::Key(k)) if k.kind == KeyEventKind::Press => {
-                    handle_key(&mut st, &job_tx, k, area)
-                }
+                Ok(Event::Key(k)) if k.kind == KeyEventKind::Press => handle_key(&mut st, &job_tx, k, area),
                 Ok(Event::Mouse(m)) => handle_mouse(&mut st, m, area),
                 // Returning to the TUI window re-scans the worktree for edits.
                 Ok(Event::FocusGained) => controller::reload_edits(&mut st, &job_tx),
@@ -231,18 +219,8 @@ fn cleanup_editors(st: &mut State, graceful: bool) {
 fn size_rect(terminal: &ratatui::DefaultTerminal) -> Rect {
     terminal
         .size()
-        .map(|s| Rect {
-            x: 0,
-            y: 0,
-            width: s.width,
-            height: s.height,
-        })
-        .unwrap_or(Rect {
-            x: 0,
-            y: 0,
-            width: 80,
-            height: 24,
-        })
+        .map(|s| Rect { x: 0, y: 0, width: s.width, height: s.height })
+        .unwrap_or(Rect { x: 0, y: 0, width: 80, height: 24 })
 }
 
 fn overlay_ta(st: &mut State) -> Option<&mut TextArea> {
@@ -253,10 +231,7 @@ fn overlay_ta(st: &mut State) -> Option<&mut TextArea> {
         | Overlay::CommitMsg { ta, .. }
         | Overlay::Ask { ta }
         | Overlay::PrNumber { ta } => Some(ta),
-        Overlay::None
-        | Overlay::Confirm { .. }
-        | Overlay::Hooks { .. }
-        | Overlay::Archive { .. } => None,
+        Overlay::None | Overlay::Confirm { .. } | Overlay::Hooks { .. } | Overlay::Archive { .. } => None,
     }
 }
 
@@ -331,24 +306,15 @@ fn handle_pane_key(st: &mut State, tx: &mpsc::Sender<Job>, k: KeyEvent, area: Re
             }
             KeyCode::Up | KeyCode::Char('k') => st.pr_idx = st.pr_idx.saturating_sub(1),
             KeyCode::PageDown | KeyCode::Char('d') => st.details_scroll += 10,
-            KeyCode::PageUp | KeyCode::Char('u') => {
-                st.details_scroll = st.details_scroll.saturating_sub(10)
-            }
+            KeyCode::PageUp | KeyCode::Char('u') => st.details_scroll = st.details_scroll.saturating_sub(10),
             KeyCode::Enter => {
-                if !st.prs.is_empty()
-                    && !st.busy.contains("worktree")
-                    && !st.busy.contains("active")
-                {
+                if !st.prs.is_empty() && !st.busy.contains("worktree") && !st.busy.contains("active") {
                     let pr = st.prs[st.pr_idx].clone();
                     controller::switch_to_pr(st, tx, pr);
                 }
             }
             KeyCode::Char('C') => checkout_local(st, tx),
-            KeyCode::Char('o') => {
-                st.overlay = Overlay::PrNumber {
-                    ta: TextArea::new(""),
-                }
-            }
+            KeyCode::Char('o') => st.overlay = Overlay::PrNumber { ta: TextArea::new("") },
             _ => {}
         },
         Focus::Commits => match k.code {
@@ -380,9 +346,7 @@ fn handle_pane_key(st: &mut State, tx: &mpsc::Sender<Job>, k: KeyEvent, area: Re
         Focus::Files => match k.code {
             KeyCode::Char('j') if alt => jump_file(st, 1),
             KeyCode::Char('k') if alt => jump_file(st, -1),
-            KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right => {
-                file_tree_arrow(st, k.code)
-            }
+            KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right => file_tree_arrow(st, k.code),
             KeyCode::Char('j') => step_file_stop(st, 1),
             KeyCode::Char('k') => step_file_stop(st, -1),
             KeyCode::Home => {
@@ -423,9 +387,7 @@ fn handle_pane_key(st: &mut State, tx: &mpsc::Sender<Job>, k: KeyEvent, area: Re
         Focus::Edits => match k.code {
             KeyCode::Char('j') if alt => jump_edit_file(st, 1),
             KeyCode::Char('k') if alt => jump_edit_file(st, -1),
-            KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right => {
-                edit_tree_arrow(st, k.code)
-            }
+            KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right => edit_tree_arrow(st, k.code),
             KeyCode::Char('j') => step_edit_stop(st, 1),
             KeyCode::Char('k') => step_edit_stop(st, -1),
             KeyCode::Home => {
@@ -495,13 +457,7 @@ fn handle_overlay_key(st: &mut State, tx: &mpsc::Sender<Job>, k: KeyEvent) {
     // Hook output: nothing to type into. While they run, Esc puts the window
     // away without cancelling them — a hook that hangs must not take the
     // keyboard with it — and everything else is ignored.
-    if let Overlay::Hooks {
-        failed,
-        lines,
-        scroll,
-        ..
-    } = &mut st.overlay
-    {
+    if let Overlay::Hooks { failed, lines, scroll, .. } = &mut st.overlay {
         if !*failed {
             if k.code == KeyCode::Esc {
                 st.overlay = Overlay::None;
@@ -560,10 +516,7 @@ fn handle_overlay_key(st: &mut State, tx: &mpsc::Sender<Job>, k: KeyEvent) {
             controller::confirm_review(st, tx);
             return;
         }
-        if let Overlay::Review {
-            editing, choice, ..
-        } = &mut st.overlay
-        {
+        if let Overlay::Review { editing, choice, .. } = &mut st.overlay {
             match k.code {
                 KeyCode::Up | KeyCode::Char('k') => {
                     if *choice == 0 {
@@ -601,10 +554,7 @@ fn handle_overlay_key(st: &mut State, tx: &mpsc::Sender<Job>, k: KeyEvent) {
                             *editing = false;
                         }
                     }
-                    Overlay::None
-                    | Overlay::Confirm { .. }
-                    | Overlay::Hooks { .. }
-                    | Overlay::Archive { .. } => {}
+                    Overlay::None | Overlay::Confirm { .. } | Overlay::Hooks { .. } | Overlay::Archive { .. } => {}
                 }
             }
         }
@@ -763,29 +713,13 @@ fn tree_arrow(tree: &[TreeRow], idx: usize, key: KeyCode) -> Option<TreeArrow> {
     match (key, row) {
         (KeyCode::Up, _) => idx.checked_sub(1).map(TreeArrow::Select),
         (KeyCode::Down, _) => (idx + 1 < tree.len()).then(|| TreeArrow::Select(idx + 1)),
-        (
-            KeyCode::Left,
-            TreeRow::Dir {
-                path,
-                collapsed: false,
-                ..
-            },
-        ) => Some(TreeArrow::Toggle(path.clone())),
+        (KeyCode::Left, TreeRow::Dir { path, collapsed: false, .. }) => Some(TreeArrow::Toggle(path.clone())),
         (KeyCode::Left, TreeRow::Dir { depth, .. } | TreeRow::File { depth, .. }) => (0..idx)
             .rev()
             .find(|&i| matches!(&tree[i], TreeRow::Dir { depth: d, .. } if d < depth))
             .map(TreeArrow::Select),
-        (
-            KeyCode::Right,
-            TreeRow::Dir {
-                path,
-                collapsed: true,
-                ..
-            },
-        ) => Some(TreeArrow::Toggle(path.clone())),
-        (KeyCode::Right, TreeRow::Dir { .. }) => {
-            (idx + 1 < tree.len()).then(|| TreeArrow::Select(idx + 1))
-        }
+        (KeyCode::Right, TreeRow::Dir { path, collapsed: true, .. }) => Some(TreeArrow::Toggle(path.clone())),
+        (KeyCode::Right, TreeRow::Dir { .. }) => (idx + 1 < tree.len()).then(|| TreeArrow::Select(idx + 1)),
         _ => None,
     }
 }
@@ -886,10 +820,7 @@ fn open_pr_browser(st: &mut State) {
         _ => return,
     };
     if pr.is_branch() {
-        editor::open_url(&format!(
-            "https://github.com/{}/{}/tree/{}",
-            st.repo_owner, st.repo_name, pr.head
-        ));
+        editor::open_url(&format!("https://github.com/{}/{}/tree/{}", st.repo_owner, st.repo_name, pr.head));
     } else {
         editor::open_pr_in_browser(&st.repo_owner, &st.repo_name, pr.number);
     }
@@ -912,17 +843,9 @@ fn checkout_local(st: &mut State, tx: &mpsc::Sender<Job>) {
     let (owner, name) = (st.repo_owner.clone(), st.repo_name.clone());
     let dir = format!("{home}/Projects/{name}");
     st.status = format!("Checking out #{number} in {dir}…");
-    controller::submit(
-        st,
-        tx,
-        Job::CheckoutLocal {
-            dir,
-            owner,
-            name,
-            number,
-        },
-    );
+    controller::submit(st, tx, Job::CheckoutLocal { dir, owner, name, number });
 }
+
 
 fn handle_mouse(st: &mut State, m: MouseEvent, area: Rect) {
     if overlay_ta(st).is_some() {
@@ -974,23 +897,14 @@ fn handle_modal_mouse(st: &mut State, m: MouseEvent) {
         && m.column < text.x + text.width
         && m.row >= text.y
         && m.row < text.y + text.height;
-    let vrow = text.first
-        + m.row
-            .saturating_sub(text.y)
-            .min(text.height.saturating_sub(1)) as usize;
-    let vcol = m
-        .column
-        .saturating_sub(text.x)
-        .min(text.width.saturating_sub(1)) as usize;
+    let vrow = text.first + m.row.saturating_sub(text.y).min(text.height.saturating_sub(1)) as usize;
+    let vcol = m.column.saturating_sub(text.x).min(text.width.saturating_sub(1)) as usize;
     let width = text.width.max(1) as usize;
     let Some(ta) = overlay_ta(st) else { return };
     let pos = textbuffer::position_at(ta, width, vrow, vcol);
     match m.kind {
         MouseEventKind::Down(MouseButton::Left) => {
-            st.text_select = inside.then_some(TextSelect {
-                anchor: pos,
-                head: pos,
-            });
+            st.text_select = inside.then_some(TextSelect { anchor: pos, head: pos });
         }
         MouseEventKind::Drag(MouseButton::Left) => {
             if let Some(sel) = &mut st.text_select {
@@ -1014,27 +928,16 @@ fn handle_code_mouse(st: &mut State, m: MouseEvent) -> bool {
     };
     match m.kind {
         MouseEventKind::Down(MouseButton::Left) => {
-            let hit = st
-                .code_panes
-                .iter()
-                .position(|p| p.rect.contains((m.column, m.row).into()));
+            let hit = st.code_panes.iter().position(|p| p.rect.contains((m.column, m.row).into()));
             st.code_select = hit.map(|i| {
                 let pos = at(&st.code_panes[i]);
-                CodeSelect {
-                    pane: i,
-                    anchor: pos,
-                    head: pos,
-                }
+                CodeSelect { pane: i, anchor: pos, head: pos }
             });
             hit.is_some()
         }
         MouseEventKind::Drag(MouseButton::Left) => {
-            let Some(sel) = st.code_select else {
-                return false;
-            };
-            let Some(pane) = st.code_panes.get(sel.pane) else {
-                return false;
-            };
+            let Some(sel) = st.code_select else { return false };
+            let Some(pane) = st.code_panes.get(sel.pane) else { return false };
             let head = at(pane);
             st.code_select = Some(CodeSelect { head, ..sel });
             true
@@ -1052,12 +955,8 @@ fn handle_code_mouse(st: &mut State, m: MouseEvent) -> bool {
 }
 
 fn copy_code_selection(st: &mut State) {
-    let Some(sel) = st.code_select.filter(|s| s.anchor != s.head) else {
-        return;
-    };
-    let Some(pane) = st.code_panes.get(sel.pane) else {
-        return;
-    };
+    let Some(sel) = st.code_select.filter(|s| s.anchor != s.head) else { return };
+    let Some(pane) = st.code_panes.get(sel.pane) else { return };
     let text = ui::selected_cells(&pane.rows, sel.anchor, sel.head);
     editor::copy_to_clipboard(&text);
     st.status = format!("Copied {} characters.", text.chars().count());
@@ -1066,17 +965,13 @@ fn copy_code_selection(st: &mut State) {
 fn is_copy_key(k: &KeyEvent) -> bool {
     match k.code {
         KeyCode::Insert => k.modifiers.contains(KeyModifiers::CONTROL),
-        KeyCode::Char('c' | 'C') => k
-            .modifiers
-            .intersects(KeyModifiers::CONTROL | KeyModifiers::SUPER),
+        KeyCode::Char('c' | 'C') => k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::SUPER),
         _ => false,
     }
 }
 
 fn copy_selection(st: &mut State) {
-    let Some(sel) = st.text_select.filter(|s| s.anchor != s.head) else {
-        return;
-    };
+    let Some(sel) = st.text_select.filter(|s| s.anchor != s.head) else { return };
     let Some(ta) = overlay_ta(st) else { return };
     let text = textbuffer::selected_text(ta, sel.anchor, sel.head);
     editor::copy_to_clipboard(&text);

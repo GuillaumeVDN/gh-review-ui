@@ -21,11 +21,7 @@ pub enum Action {
 
 impl Default for TextArea {
     fn default() -> Self {
-        TextArea {
-            lines: vec![String::new()],
-            row: 0,
-            col: 0,
-        }
+        TextArea { lines: vec![String::new()], row: 0, col: 0 }
     }
 }
 
@@ -241,16 +237,8 @@ pub fn selected_text(ta: &TextArea, a: (usize, usize), b: (usize, usize)) -> Str
     let mut out = String::new();
     for lrow in start.0..=end.0.min(ta.lines.len() - 1) {
         let chars: Vec<char> = ta.lines[lrow].chars().collect();
-        let from = if lrow == start.0 {
-            start.1.min(chars.len())
-        } else {
-            0
-        };
-        let to = if lrow == end.0 {
-            end.1.min(chars.len())
-        } else {
-            chars.len()
-        };
+        let from = if lrow == start.0 { start.1.min(chars.len()) } else { 0 };
+        let to = if lrow == end.0 { end.1.min(chars.len()) } else { chars.len() };
         if lrow > start.0 {
             out.push('\n');
         }

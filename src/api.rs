@@ -2,8 +2,8 @@
 //! Built on [`crate::gh`]; blocking, meant to run on the worker thread.
 
 use std::collections::{HashMap, HashSet};
-use std::io::Write;
 use std::path::PathBuf;
+use std::io::Write;
 use std::process::{Command, Stdio};
 
 use anyhow::{anyhow, Result};
@@ -12,8 +12,8 @@ use serde_json::{json, Value};
 use crate::diff::parse_diff;
 use crate::gh::{gh_graphql, gh_json, sh, sh_cwd, Var};
 use crate::models::{
-    ArchiveBatch, Category, Commit, CommitKind, FileEntry, LineInfo, PendingComment, Pr,
-    ReviewThread, ThreadComment,
+    ArchiveBatch, Category, Commit, CommitKind, FileEntry, LineInfo, PendingComment, Pr, ReviewThread,
+    ThreadComment,
 };
 
 /// Lines of context around each hunk (git's default is 3).
@@ -26,9 +26,7 @@ type Info = HashMap<String, Vec<LineInfo>>;
 
 pub fn detect_repo() -> Result<(String, String)> {
     let d = gh_json(&["repo", "view", "--json", "owner,name"])?;
-    let owner = d["owner"]["login"]
-        .as_str()
-        .ok_or_else(|| anyhow!("no owner"))?;
+    let owner = d["owner"]["login"].as_str().ok_or_else(|| anyhow!("no owner"))?;
     let name = d["name"].as_str().ok_or_else(|| anyhow!("no name"))?;
     Ok((owner.to_string(), name.to_string()))
 }
@@ -43,11 +41,7 @@ pub fn get_viewer_login() -> String {
 pub fn get_repo_root() -> String {
     sh(&["git", "rev-parse", "--show-toplevel"])
         .map(|s| s.trim().to_string())
-        .unwrap_or_else(|_| {
-            std::env::current_dir()
-                .map(|p| p.display().to_string())
-                .unwrap_or_default()
-        })
+        .unwrap_or_else(|_| std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default())
 }
 
 // ---- PRs / files / diff / commits ----
@@ -60,15 +54,7 @@ fn detect_checked_out_pr(repo_root: &str) -> Option<Pr> {
         return None;
     }
     let data = gh_json(&[
-        "pr",
-        "list",
-        "--head",
-        branch,
-        "--state",
-        "open",
-        "--limit",
-        "1",
-        "--json",
+        "pr", "list", "--head", branch, "--state", "open", "--limit", "1", "--json",
         "number,title,headRefName,author,id,createdAt,updatedAt",
     ])
     .ok()?;
@@ -112,10 +98,7 @@ pub fn load_pr(number: i64) -> Result<Pr> {
 pub fn parse_pr_number(input: &str) -> Option<i64> {
     let s = input.trim();
     let digits: String = match s.find("/pull/") {
-        Some(i) => s[i + "/pull/".len()..]
-            .chars()
-            .take_while(|c| c.is_ascii_digit())
-            .collect(),
+        Some(i) => s[i + "/pull/".len()..].chars().take_while(|c| c.is_ascii_digit()).collect(),
         None => s.trim_start_matches('#').to_string(),
     };
     digits.parse().ok().filter(|n| *n > 0)
@@ -125,11 +108,7 @@ pub fn parse_pr_number(input: &str) -> Option<i64> {
 pub fn parse_branch_name(input: &str) -> Option<String> {
     let s = input.trim();
     let s = s.find("/tree/").map_or(s, |i| &s[i + "/tree/".len()..]);
-    let s = s
-        .split(['?', '#'])
-        .next()
-        .unwrap_or("")
-        .trim_end_matches('/');
+    let s = s.split(['?', '#']).next().unwrap_or("").trim_end_matches('/');
     let valid = !s.is_empty() && !s.starts_with('-') && !s.chars().any(char::is_whitespace);
     valid.then(|| s.to_string())
 }
@@ -138,15 +117,7 @@ pub fn parse_branch_name(input: &str) -> Option<String> {
 /// list entry. Fails when the remote has no such branch.
 pub fn load_branch(repo_root: &str, owner: &str, name: &str, branch: &str) -> Result<Pr> {
     let tip = fetch_branch(repo_root, owner, name, branch)?;
-    let log = sh(&[
-        "git",
-        "-C",
-        repo_root,
-        "log",
-        "-1",
-        "--format=%an%x00%aI",
-        &tip,
-    ])?;
+    let log = sh(&["git", "-C", repo_root, "log", "-1", "--format=%an%x00%aI", &tip])?;
     let mut f = log.trim().split('\0');
     let author = f.next().unwrap_or("").to_string();
     let date = f.next().unwrap_or("").to_string();
@@ -166,15 +137,8 @@ pub fn load_branch(repo_root: &str, owner: &str, name: &str, branch: &str) -> Re
 fn fetch_branch(repo_root: &str, owner: &str, name: &str, branch: &str) -> Result<String> {
     let remote = base_remote(repo_root, owner, name);
     let tracking = format!("refs/remotes/{remote}/{branch}");
-    sh(&[
-        "git",
-        "-C",
-        repo_root,
-        "fetch",
-        &remote,
-        &format!("+refs/heads/{branch}:{tracking}"),
-    ])
-    .map_err(|e| anyhow!("no branch {branch} on {remote}: {e}"))?;
+    sh(&["git", "-C", repo_root, "fetch", &remote, &format!("+refs/heads/{branch}:{tracking}")])
+        .map_err(|e| anyhow!("no branch {branch} on {remote}: {e}"))?;
     Ok(tracking)
 }
 
@@ -188,13 +152,7 @@ pub fn load_prs(repo_root: &str) -> Result<Vec<Pr>> {
     let mut order: Vec<i64> = Vec::new();
     for (search, category) in searches {
         let data = gh_json(&[
-            "pr",
-            "list",
-            "--limit",
-            "50",
-            "--search",
-            search,
-            "--json",
+            "pr", "list", "--limit", "50", "--search", search, "--json",
             "number,title,headRefName,author,id,createdAt,updatedAt",
         ])
         .unwrap_or(Value::Array(vec![]));
@@ -339,17 +297,13 @@ pub fn parse_cat_file_batch(out: &[u8], asked: &[String]) -> crate::syntax::Blob
     let mut found = HashMap::new();
     let mut at = 0usize;
     for hash in asked {
-        let Some(end) = out[at..].iter().position(|&b| b == b'\n') else {
-            break;
-        };
+        let Some(end) = out[at..].iter().position(|&b| b == b'\n') else { break };
         let header = String::from_utf8_lossy(&out[at..at + end]).to_string();
         at += end + 1;
         let mut parts = header.split_whitespace();
         let (_name, kind, size) = (parts.next(), parts.next(), parts.next());
         // "<name> missing" carries no body, so nothing else to step over.
-        let Some(size) = size.and_then(|s| s.parse::<usize>().ok()) else {
-            continue;
-        };
+        let Some(size) = size.and_then(|s| s.parse::<usize>().ok()) else { continue };
         if at + size > out.len() {
             break; // a truncated answer places every later one wrong
         }
@@ -379,12 +333,7 @@ pub fn parse_cat_file_batch(out: &[u8], asked: &[String]) -> crate::syntax::Blob
 /// `ignore_ws` hides the changes that only touch whitespace, the way GitHub's
 /// "Hide whitespace" does. A file whose whole change is whitespace keeps its
 /// header, so the tree still lists it and its viewed mark.
-pub fn load_diff_range(
-    wt: &str,
-    first_oid: &str,
-    last_oid: &str,
-    ignore_ws: bool,
-) -> Result<(Diff, Info)> {
+pub fn load_diff_range(wt: &str, first_oid: &str, last_oid: &str, ignore_ws: bool) -> Result<(Diff, Info)> {
     let Some((from, paths)) = range_bounds(wt, first_oid, last_oid) else {
         return Ok((Diff::new(), Info::new()));
     };
@@ -394,22 +343,11 @@ pub fn load_diff_range(
 /// The diff of `first_oid..last_oid` on the first-parent history of a branch,
 /// such as the default branch. A merge there brings in the work under review,
 /// so the diff starts at the commit before the range and keeps all of it.
-pub fn load_history_range(
-    wt: &str,
-    first_oid: &str,
-    last_oid: &str,
-    ignore_ws: bool,
-) -> Result<(Diff, Info)> {
+pub fn load_history_range(wt: &str, first_oid: &str, last_oid: &str, ignore_ws: bool) -> Result<(Diff, Info)> {
     diff_from(wt, &format!("{first_oid}^"), last_oid, None, ignore_ws)
 }
 
-fn diff_from(
-    wt: &str,
-    from: &str,
-    last_oid: &str,
-    paths: Option<&[String]>,
-    ignore_ws: bool,
-) -> Result<(Diff, Info)> {
+fn diff_from(wt: &str, from: &str, last_oid: &str, paths: Option<&[String]>, ignore_ws: bool) -> Result<(Diff, Info)> {
     let diff = |extra: &[&str]| -> Result<(Diff, Info)> {
         let mut args: Vec<&str> = vec!["git", "diff"];
         let context = format!("-U{DIFF_CONTEXT}");
@@ -432,10 +370,7 @@ fn diff_from(
             continue;
         }
         let header = lines.iter().take_while(|l| !l.starts_with("@@")).count();
-        let info = full_info
-            .get(&path)
-            .map(|i| i[..header.min(i.len())].to_vec())
-            .unwrap_or_default();
+        let info = full_info.get(&path).map(|i| i[..header.min(i.len())].to_vec()).unwrap_or_default();
         shown_info.insert(path.clone(), info);
         shown.insert(path, lines[..header].to_vec());
     }
@@ -452,49 +387,23 @@ fn diff_from(
 /// no single start excludes what was merged in, so the diff keeps to the
 /// paths the range's own commits touched. A merge alone touches none, and
 /// `None` says there is nothing to show.
-fn range_bounds(
-    wt: &str,
-    first_oid: &str,
-    last_oid: &str,
-) -> Option<(String, Option<Vec<String>>)> {
+fn range_bounds(wt: &str, first_oid: &str, last_oid: &str) -> Option<(String, Option<Vec<String>>)> {
     let before = format!("{first_oid}^");
     let span = format!("{before}..{last_oid}");
-    let merges = sh_cwd(
-        wt,
-        &["git", "rev-list", "--first-parent", "--merges", &span],
-    )
-    .unwrap_or_default();
+    let merges = sh_cwd(wt, &["git", "rev-list", "--first-parent", "--merges", &span]).unwrap_or_default();
     let Some(merge) = merges.split_whitespace().next() else {
         return Some((before, None));
     };
     let merged_in = format!("{merge}^2");
-    let starts_before = sh_cwd(
-        wt,
-        &["git", "merge-base", "--is-ancestor", &before, &merged_in],
-    )
-    .is_ok();
+    let starts_before = sh_cwd(wt, &["git", "merge-base", "--is-ancestor", &before, &merged_in]).is_ok();
     if starts_before {
         return Some((merged_in, None));
     }
-    let touched = sh_cwd(
-        wt,
-        &[
-            "git",
-            "log",
-            "--first-parent",
-            "--no-merges",
-            "--name-only",
-            "--format=",
-            &span,
-        ],
-    )
+    let touched = sh_cwd(wt, &[
+        "git", "log", "--first-parent", "--no-merges", "--name-only", "--format=", &span,
+    ])
     .unwrap_or_default();
-    let mut paths: Vec<String> = touched
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .map(str::to_string)
-        .collect();
+    let mut paths: Vec<String> = touched.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect();
     paths.sort();
     paths.dedup();
     if paths.is_empty() {
@@ -516,11 +425,7 @@ fn range_bounds(
 /// in rather than the directory this process was started in.
 pub fn load_commits(wt: &str, number: i64) -> Result<Vec<Commit>> {
     let d = gh_json(&[
-        "pr",
-        "view",
-        &number.to_string(),
-        "--json",
-        "commits,headRefName,baseRefName",
+        "pr", "view", &number.to_string(), "--json", "commits,headRefName,baseRefName",
     ])?;
     let head = d["headRefName"].as_str().unwrap_or("");
     let base = d["baseRefName"].as_str().unwrap_or("");
@@ -548,9 +453,7 @@ pub fn load_commits(wt: &str, number: i64) -> Result<Vec<Commit>> {
 pub fn diverged_from_pr(local: &Diff, number: i64) -> HashSet<String> {
     // Nothing to compare against: leaving the marks alone beats dropping them
     // over a fetch that failed.
-    let Ok((remote, _)) = load_diff(number) else {
-        return HashSet::new();
-    };
+    let Ok((remote, _)) = load_diff(number) else { return HashSet::new() };
     local
         .keys()
         .chain(remote.keys())
@@ -585,10 +488,7 @@ const LOG_FORMAT: &str = "--format=%H%x00%s%x00%b%x00%an%x00%aI%x1e";
 
 /// The branch checked out in `wt`, since it left `base`, newest first.
 fn local_commits(wt: &str, base: &str) -> Result<Vec<Commit>> {
-    let fork = sh_cwd(
-        wt,
-        &["git", "merge-base", &format!("origin/{base}"), "HEAD"],
-    )?;
+    let fork = sh_cwd(wt, &["git", "merge-base", &format!("origin/{base}"), "HEAD"])?;
     let fork = fork.trim();
     if fork.is_empty() {
         return Err(anyhow!("no merge base with origin/{base}"));
@@ -613,26 +513,13 @@ const HISTORY_COMMITS: &str = "50";
 /// A branch that forked from the default branch lists its commits since the
 /// fork. The default branch itself, or a branch with nothing on top of it,
 /// lists its last commits instead.
-pub fn branch_commits(
-    wt: &str,
-    repo_root: &str,
-    owner: &str,
-    name: &str,
-) -> Result<(Vec<Commit>, bool)> {
+pub fn branch_commits(wt: &str, repo_root: &str, owner: &str, name: &str) -> Result<(Vec<Commit>, bool)> {
     let remote = base_remote(repo_root, owner, name);
     let base = format!("{remote}/{}", default_branch(wt, &remote));
-    let head = sh_cwd(wt, &["git", "rev-parse", "HEAD"])?
-        .trim()
-        .to_string();
-    let fork = sh_cwd(wt, &["git", "merge-base", &base, "HEAD"])
-        .map(|s| s.trim().to_string())
-        .unwrap_or_default();
+    let head = sh_cwd(wt, &["git", "rev-parse", "HEAD"])?.trim().to_string();
+    let fork = sh_cwd(wt, &["git", "merge-base", &base, "HEAD"]).map(|s| s.trim().to_string()).unwrap_or_default();
     let history = fork.is_empty() || fork == head;
-    let range = if history {
-        "HEAD".to_string()
-    } else {
-        format!("{fork}..HEAD")
-    };
+    let range = if history { "HEAD".to_string() } else { format!("{fork}..HEAD") };
     let mut args = vec!["git", "log", LOG_FORMAT];
     if history {
         // A merge stands for the work it brought in, and the list stays one
@@ -652,23 +539,15 @@ pub fn branch_commits(
 /// The default branch of `remote`, as git knows it, then as GitHub does.
 fn default_branch(wt: &str, remote: &str) -> String {
     let prefix = format!("{remote}/");
-    sh_cwd(
-        wt,
-        &[
-            "git",
-            "rev-parse",
-            "--abbrev-ref",
-            &format!("{remote}/HEAD"),
-        ],
-    )
-    .ok()
-    .and_then(|s| s.trim().strip_prefix(&prefix).map(str::to_string))
-    .or_else(|| {
-        gh_json(&["repo", "view", "--json", "defaultBranchRef"])
-            .ok()
-            .and_then(|d| d["defaultBranchRef"]["name"].as_str().map(str::to_string))
-    })
-    .unwrap_or_else(|| "main".to_string())
+    sh_cwd(wt, &["git", "rev-parse", "--abbrev-ref", &format!("{remote}/HEAD")])
+        .ok()
+        .and_then(|s| s.trim().strip_prefix(&prefix).map(str::to_string))
+        .or_else(|| {
+            gh_json(&["repo", "view", "--json", "defaultBranchRef"])
+                .ok()
+                .and_then(|d| d["defaultBranchRef"]["name"].as_str().map(str::to_string))
+        })
+        .unwrap_or_else(|| "main".to_string())
 }
 
 /// Parse the [`LOG_FORMAT`] stream, marking every commit in `unpushed`.
@@ -725,10 +604,7 @@ fn commits_from_gh(commits: &Value) -> Vec<Commit> {
 
 pub fn load_pr_details(number: i64) -> Result<Value> {
     gh_json(&[
-        "pr",
-        "view",
-        &number.to_string(),
-        "--json",
+        "pr", "view", &number.to_string(), "--json",
         "title,body,author,state,url,createdAt,reviewDecision,comments,reviews",
     ])
 }
@@ -759,10 +635,7 @@ fn branch_worktree_path(owner: &str, name: &str, branch: &str) -> PathBuf {
 fn worktrees_dir(owner: &str, name: &str) -> PathBuf {
     let cache = std::env::var("XDG_CACHE_HOME")
         .unwrap_or_else(|_| format!("{}/.cache", std::env::var("HOME").unwrap_or_default()));
-    PathBuf::from(cache)
-        .join("gh-review-ui")
-        .join("worktrees")
-        .join(format!("{owner}__{name}"))
+    PathBuf::from(cache).join("gh-review-ui").join("worktrees").join(format!("{owner}__{name}"))
 }
 
 fn is_worktree(path: &str) -> bool {
@@ -812,21 +685,10 @@ pub fn open_pr_worktree(
     let refspec = format!("+refs/pull/{number}/head:refs/gh-review-ui/pr-{number}");
     let branch = format!("gh-review-ui/pr-{number}");
     sh(&["git", "-C", repo_root, "fetch", &remote, &refspec])?;
-    let sha = sh(&[
-        "git",
-        "-C",
-        repo_root,
-        "rev-parse",
-        &format!("refs/gh-review-ui/pr-{number}"),
-    ])?
-    .trim()
-    .to_string();
-    checkout_in_worktree(
-        repo_root,
-        &worktree_path(owner, name, number),
-        &branch,
-        &sha,
-    )
+    let sha = sh(&["git", "-C", repo_root, "rev-parse", &format!("refs/gh-review-ui/pr-{number}")])?
+        .trim()
+        .to_string();
+    checkout_in_worktree(repo_root, &worktree_path(owner, name, number), &branch, &sha)
 }
 
 /// Fetch `branch` and check its remote tip out in a dedicated worktree;
@@ -835,33 +697,16 @@ pub fn open_pr_worktree(
 /// A worktree that already has the branch is not reused, unlike for a PR: the
 /// main checkout often holds a stale copy of the default branch, and the review
 /// is of what the remote has.
-pub fn open_branch_worktree(
-    repo_root: &str,
-    owner: &str,
-    name: &str,
-    branch: &str,
-) -> Result<String> {
+pub fn open_branch_worktree(repo_root: &str, owner: &str, name: &str, branch: &str) -> Result<String> {
     let tip = fetch_branch(repo_root, owner, name, branch)?;
-    let sha = sh(&["git", "-C", repo_root, "rev-parse", &tip])?
-        .trim()
-        .to_string();
+    let sha = sh(&["git", "-C", repo_root, "rev-parse", &tip])?.trim().to_string();
     let path = branch_worktree_path(owner, name, branch);
-    checkout_in_worktree(
-        repo_root,
-        &path,
-        &format!("gh-review-ui/branch/{branch}"),
-        &sha,
-    )
+    checkout_in_worktree(repo_root, &path, &format!("gh-review-ui/branch/{branch}"), &sha)
 }
 
 /// Point the worktree at `path` on `sha`, as local branch `branch`, creating
 /// it when needed; returns its path.
-fn checkout_in_worktree(
-    repo_root: &str,
-    path: &std::path::Path,
-    branch: &str,
-    sha: &str,
-) -> Result<String> {
+fn checkout_in_worktree(repo_root: &str, path: &std::path::Path, branch: &str, sha: &str) -> Result<String> {
     let path_str = path.display().to_string();
     if is_worktree(&path_str) {
         // Don't reset a worktree that has uncommitted local edits — that would
@@ -878,9 +723,7 @@ fn checkout_in_worktree(
             std::fs::create_dir_all(parent).ok();
         }
         sh(&["git", "-C", repo_root, "worktree", "prune"]).ok();
-        sh(&[
-            "git", "-C", repo_root, "worktree", "add", "--force", "-B", branch, &path_str, sha,
-        ])?;
+        sh(&["git", "-C", repo_root, "worktree", "add", "--force", "-B", branch, &path_str, sha])?;
     }
     Ok(path_str)
 }
@@ -895,15 +738,7 @@ fn checkout_in_worktree(
 /// additions. A blanket `add -N .` would also stage tracked deletions, which
 /// then vanish from the unstaged diff (so they'd go undetected).
 fn diff_with_untracked(wt: &str, extra: &[&str]) -> String {
-    let untracked = sh(&[
-        "git",
-        "-C",
-        wt,
-        "ls-files",
-        "--others",
-        "--exclude-standard",
-    ])
-    .unwrap_or_default();
+    let untracked = sh(&["git", "-C", wt, "ls-files", "--others", "--exclude-standard"]).unwrap_or_default();
     let files: Vec<&str> = untracked.lines().filter(|l| !l.is_empty()).collect();
     if !files.is_empty() {
         let mut args: Vec<&str> = vec!["git", "-C", wt, "add", "-N", "--"];
@@ -912,14 +747,7 @@ fn diff_with_untracked(wt: &str, extra: &[&str]) -> String {
     }
     // Force standard a/ b/ prefixes; a user's diff.mnemonicPrefix / diff.noprefix
     // would otherwise emit i/ w/ (or none), which the parser can't key on.
-    let mut args: Vec<&str> = vec![
-        "git",
-        "-C",
-        wt,
-        "diff",
-        "--src-prefix=a/",
-        "--dst-prefix=b/",
-    ];
+    let mut args: Vec<&str> = vec!["git", "-C", wt, "diff", "--src-prefix=a/", "--dst-prefix=b/"];
     args.extend_from_slice(extra);
     let raw = sh(&args).unwrap_or_default();
     // Clear only the intent-to-add marks we added (scoped, so a user's own staged
@@ -950,16 +778,8 @@ pub struct Edits {
 pub fn load_edits(wt: &str) -> Edits {
     // `--cached` first: it must not see the intent-to-add marks that the
     // worktree diffs add for untracked files (they'd show up as empty new files).
-    let staged_raw = sh(&[
-        "git",
-        "-C",
-        wt,
-        "diff",
-        "--cached",
-        "--src-prefix=a/",
-        "--dst-prefix=b/",
-    ])
-    .unwrap_or_default();
+    let staged_raw = sh(&["git", "-C", wt, "diff", "--cached", "--src-prefix=a/", "--dst-prefix=b/"])
+        .unwrap_or_default();
     let unstaged_raw = diff_with_untracked(wt, &[]);
     let combined_raw = diff_with_untracked(wt, &["HEAD"]);
     // The combined diff normally lists everything, but a change that is staged
@@ -982,9 +802,7 @@ pub fn load_edits(wt: &str) -> Edits {
         combined: parse_diff(&combined_raw),
         unstaged: paths(&sides[1]),
         staged: paths(&sides[0]),
-        head: sh(&["git", "-C", wt, "rev-parse", "HEAD"])
-            .map(|h| h.trim().to_string())
-            .unwrap_or_default(),
+        head: sh(&["git", "-C", wt, "rev-parse", "HEAD"]).map(|h| h.trim().to_string()).unwrap_or_default(),
     }
 }
 
@@ -1034,23 +852,13 @@ pub fn apply_patch(wt: &str, patch: &str, reverse: bool, target: PatchTarget) ->
     let mut child = cmd.spawn()?;
     {
         use std::io::Write;
-        let mut stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| anyhow!("git apply: no stdin"))?;
+        let mut stdin = child.stdin.take().ok_or_else(|| anyhow!("git apply: no stdin"))?;
         stdin.write_all(patch.as_bytes())?;
     }
     let out = child.wait_with_output()?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
-        return Err(anyhow!(
-            "git apply: {}",
-            err.trim()
-                .replace('\n', " | ")
-                .chars()
-                .take(300)
-                .collect::<String>()
-        ));
+        return Err(anyhow!("git apply: {}", err.trim().replace('\n', " | ").chars().take(300).collect::<String>()));
     }
     Ok(())
 }
@@ -1091,10 +899,7 @@ pub fn sh_stream(args: &[&str], on_line: &mut dyn FnMut(String)) -> Result<bool>
 
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     let mut pumps = Vec::new();
-    for pipe in [
-        child.stdout.take().map(Readable::Out),
-        child.stderr.take().map(Readable::Err),
-    ] {
+    for pipe in [child.stdout.take().map(Readable::Out), child.stderr.take().map(Readable::Err)] {
         let Some(pipe) = pipe else { continue };
         let tx = tx.clone();
         pumps.push(std::thread::spawn(move || {
@@ -1131,10 +936,7 @@ enum Readable {
 
 /// The commit message of `wt`'s HEAD, for pre-filling an amend.
 pub fn head_message(wt: &str) -> String {
-    sh(&["git", "-C", wt, "log", "-1", "--pretty=%B"])
-        .unwrap_or_default()
-        .trim_end()
-        .to_string()
+    sh(&["git", "-C", wt, "log", "-1", "--pretty=%B"]).unwrap_or_default().trim_end().to_string()
 }
 
 /// What a commit attempt did.
@@ -1160,8 +962,7 @@ pub fn commit_edit_files(
     kind: CommitKind,
     on_line: &mut dyn FnMut(String),
 ) -> Result<Committed> {
-    let staged_names =
-        || sh(&["git", "-C", wt, "diff", "--cached", "--name-only"]).unwrap_or_default();
+    let staged_names = || sh(&["git", "-C", wt, "diff", "--cached", "--name-only"]).unwrap_or_default();
     if staged_names().trim().is_empty() {
         // An amend with nothing to stage is a reword, which is worth doing.
         if paths.is_empty() && kind != CommitKind::Amend {
@@ -1199,21 +1000,9 @@ pub fn remote_branch_sha(wt: &str, remote: &str, branch: &str) -> Option<String>
 
 /// Files changed between `old_sha` and HEAD (what a push adds to the branch).
 pub fn changed_files_since(wt: &str, old_sha: &str) -> Vec<String> {
-    sh(&[
-        "git",
-        "-C",
-        wt,
-        "diff",
-        "--name-only",
-        &format!("{old_sha}..HEAD"),
-    ])
-    .map(|s| {
-        s.lines()
-            .filter(|l| !l.is_empty())
-            .map(String::from)
-            .collect()
-    })
-    .unwrap_or_default()
+    sh(&["git", "-C", wt, "diff", "--name-only", &format!("{old_sha}..HEAD")])
+        .map(|s| s.lines().filter(|l| !l.is_empty()).map(String::from).collect())
+        .unwrap_or_default()
 }
 
 /// Push (non-force, no hooks) the current branch to the PR head `branch` on
@@ -1227,12 +1016,9 @@ pub fn push_edits(wt: &str, remote: &str, branch: &str, force: bool) -> Result<S
     if branch.is_empty() {
         return Err(anyhow!("unknown PR head branch — cannot push"));
     }
-    let remote_ref =
-        sh(&["git", "-C", wt, "ls-remote", "--heads", remote, branch]).unwrap_or_default();
+    let remote_ref = sh(&["git", "-C", wt, "ls-remote", "--heads", remote, branch]).unwrap_or_default();
     if remote_ref.trim().is_empty() {
-        return Err(anyhow!(
-            "branch '{branch}' not found on '{remote}' (fork PR?) — not pushed"
-        ));
+        return Err(anyhow!("branch '{branch}' not found on '{remote}' (fork PR?) — not pushed"));
     }
     let refspec = format!("HEAD:refs/heads/{branch}");
     let mut args = vec!["git", "-C", wt, "push", "--no-verify"];
@@ -1242,14 +1028,7 @@ pub fn push_edits(wt: &str, remote: &str, branch: &str, force: bool) -> Result<S
     args.push(remote);
     args.push(&refspec);
     sh(&args)?;
-    Ok(format!(
-        "Pushed to {branch}{}",
-        if force {
-            " (forced after an amend)"
-        } else {
-            ""
-        }
-    ))
+    Ok(format!("Pushed to {branch}{}", if force { " (forced after an amend)" } else { "" }))
 }
 
 /// Check out PR `number` into the local dev checkout `dir` (e.g. ~/Projects/<repo>),
@@ -1263,26 +1042,17 @@ pub fn checkout_pr_local(dir: &str, owner: &str, name: &str, number: i64) -> Res
         .map_err(|_| anyhow!("{dir} is not a git repository"))?;
     let status = sh_cwd(dir, &["git", "status", "--porcelain"])?;
     if !status.trim().is_empty() {
-        return Err(anyhow!(
-            "{dir}: working tree not clean — commit or stash first"
-        ));
+        return Err(anyhow!("{dir}: working tree not clean — commit or stash first"));
     }
     let repo = format!("{owner}/{name}");
-    sh_cwd(
-        dir,
-        &["gh", "-R", &repo, "pr", "checkout", &number.to_string()],
-    )?;
+    sh_cwd(dir, &["gh", "-R", &repo, "pr", "checkout", &number.to_string()])?;
     Ok(format!("Checked out #{number} in {dir}"))
 }
 
 // ---- viewed state ----
 
 pub fn mark_viewed_api(pr_id: &str, path: &str, viewed: bool) -> Result<()> {
-    let m = if viewed {
-        "markFileAsViewed"
-    } else {
-        "unmarkFileAsViewed"
-    };
+    let m = if viewed { "markFileAsViewed" } else { "unmarkFileAsViewed" };
     let q = format!(
         "mutation($pr:ID!, $path:String!) {{ {m}(input:{{pullRequestId:$pr, path:$path}}) \
          {{ pullRequest {{ id }} }} }}"
@@ -1293,16 +1063,8 @@ pub fn mark_viewed_api(pr_id: &str, path: &str, viewed: bool) -> Result<()> {
 
 /// Mark/unmark many files with one aliased GraphQL request per chunk; a failed
 /// batch falls back to per-file. Returns `(done, errors)`.
-pub fn mark_viewed_bulk_api(
-    pr_id: &str,
-    paths: &[String],
-    viewed: bool,
-) -> (Vec<String>, Vec<String>) {
-    let mutation = if viewed {
-        "markFileAsViewed"
-    } else {
-        "unmarkFileAsViewed"
-    };
+pub fn mark_viewed_bulk_api(pr_id: &str, paths: &[String], viewed: bool) -> (Vec<String>, Vec<String>) {
+    let mutation = if viewed { "markFileAsViewed" } else { "unmarkFileAsViewed" };
     let mut done = Vec::new();
     let mut errs = Vec::new();
     for batch in paths.chunks(100) {
@@ -1337,12 +1099,7 @@ pub fn mark_viewed_bulk_api(
 
 // ---- pending review ----
 
-pub fn find_pending_review(
-    owner: &str,
-    name: &str,
-    number: i64,
-    login: &str,
-) -> Result<(String, Option<String>)> {
+pub fn find_pending_review(owner: &str, name: &str, number: i64, login: &str) -> Result<(String, Option<String>)> {
     let q = r#"
     query($owner:String!, $name:String!, $number:Int!, $login:String!) {
       repository(owner:$owner, name:$name) {
@@ -1354,47 +1111,24 @@ pub fn find_pending_review(
     }"#;
     let d = gh_graphql(
         q,
-        &[
-            ("owner", owner.into()),
-            ("name", name.into()),
-            ("number", number.into()),
-            ("login", login.into()),
-        ],
+        &[("owner", owner.into()), ("name", name.into()), ("number", number.into()), ("login", login.into())],
     )?;
     let pr = &d["data"]["repository"]["pullRequest"];
     let pr_id = pr["id"].as_str().unwrap_or("").to_string();
-    let rid = pr["reviews"]["nodes"]
-        .as_array()
-        .and_then(|n| n.first())
-        .and_then(|n| n["id"].as_str())
-        .map(str::to_string);
+    let rid = pr["reviews"]["nodes"].as_array().and_then(|n| n.first()).and_then(|n| n["id"].as_str()).map(str::to_string);
     Ok((pr_id, rid))
 }
 
-pub fn ensure_pending_review(
-    owner: &str,
-    name: &str,
-    number: i64,
-    login: &str,
-    pr_id: &str,
-) -> Result<String> {
+pub fn ensure_pending_review(owner: &str, name: &str, number: i64, login: &str, pr_id: &str) -> Result<String> {
     if let (_, Some(rid)) = find_pending_review(owner, name, number, login)? {
         return Ok(rid);
     }
     let q = "mutation($pr:ID!) { addPullRequestReview(input:{pullRequestId:$pr}) { pullRequestReview { id } } }";
     let d = gh_graphql(q, &[("pr", pr_id.into())])?;
-    Ok(d["data"]["addPullRequestReview"]["pullRequestReview"]["id"]
-        .as_str()
-        .unwrap_or("")
-        .to_string())
+    Ok(d["data"]["addPullRequestReview"]["pullRequestReview"]["id"].as_str().unwrap_or("").to_string())
 }
 
-pub fn load_pending_comments(
-    owner: &str,
-    name: &str,
-    number: i64,
-    login: &str,
-) -> Result<Vec<PendingComment>> {
+pub fn load_pending_comments(owner: &str, name: &str, number: i64, login: &str) -> Result<Vec<PendingComment>> {
     let q = r#"
     query($owner:String!, $name:String!, $number:Int!, $login:String!) {
       repository(owner:$owner, name:$name) {
@@ -1407,25 +1141,15 @@ pub fn load_pending_comments(
     }"#;
     let d = gh_graphql(
         q,
-        &[
-            ("owner", owner.into()),
-            ("name", name.into()),
-            ("number", number.into()),
-            ("login", login.into()),
-        ],
+        &[("owner", owner.into()), ("name", name.into()), ("number", number.into()), ("login", login.into())],
     )?;
     let mut out = Vec::new();
     if let Some(reviews) = d["data"]["repository"]["pullRequest"]["reviews"]["nodes"].as_array() {
         for r in reviews {
             if let Some(comments) = r["comments"]["nodes"].as_array() {
                 for c in comments {
-                    let line = c["line"]
-                        .as_i64()
-                        .or_else(|| c["originalLine"].as_i64())
-                        .unwrap_or(0);
-                    let start_line = c["startLine"]
-                        .as_i64()
-                        .or_else(|| c["originalStartLine"].as_i64());
+                    let line = c["line"].as_i64().or_else(|| c["originalLine"].as_i64()).unwrap_or(0);
+                    let start_line = c["startLine"].as_i64().or_else(|| c["originalStartLine"].as_i64());
                     // Only a real multi-line range (start differs from end).
                     let start_line = start_line.filter(|&s| s != line);
                     out.push(PendingComment {
@@ -1434,11 +1158,7 @@ pub fn load_pending_comments(
                         line,
                         side: "RIGHT".to_string(),
                         comment_id: c["id"].as_str().unwrap_or("").to_string(),
-                        start_side: if start_line.is_some() {
-                            "RIGHT".to_string()
-                        } else {
-                            String::new()
-                        },
+                        start_side: if start_line.is_some() { "RIGHT".to_string() } else { String::new() },
                         start_line,
                     });
                 }
@@ -1472,12 +1192,7 @@ const REVIEW_THREADS_QUERY: &str = r#"
     }"#;
 
 /// Every unresolved review thread of the PR, from any author, paginated.
-pub fn load_review_threads(
-    owner: &str,
-    name: &str,
-    number: i64,
-    login: &str,
-) -> Result<Vec<ReviewThread>> {
+pub fn load_review_threads(owner: &str, name: &str, number: i64, login: &str) -> Result<Vec<ReviewThread>> {
     let mut out = Vec::new();
     let mut after: Option<String> = None;
     loop {
@@ -1506,9 +1221,7 @@ pub fn load_review_threads(
 /// draft review, which the Pending pane already owns and can edit, so they are
 /// dropped here and a thread left empty by that goes with them.
 pub fn parse_review_threads(page: &Value, login: &str) -> Vec<ReviewThread> {
-    let Some(nodes) = page["nodes"].as_array() else {
-        return Vec::new();
-    };
+    let Some(nodes) = page["nodes"].as_array() else { return Vec::new() };
     let mut out = Vec::new();
     for n in nodes {
         if n["isResolved"].as_bool() == Some(true) {
@@ -1516,12 +1229,7 @@ pub fn parse_review_threads(page: &Value, login: &str) -> Vec<ReviewThread> {
         }
         let comments: Vec<ThreadComment> = n["comments"]["nodes"]
             .as_array()
-            .map(|cs| {
-                cs.iter()
-                    .filter(|c| !own_draft(c, login))
-                    .map(thread_comment)
-                    .collect()
-            })
+            .map(|cs| cs.iter().filter(|c| !own_draft(c, login)).map(thread_comment).collect())
             .unwrap_or_default();
         if comments.is_empty() {
             continue;
@@ -1561,14 +1269,7 @@ fn thread_comment(c: &Value) -> ThreadComment {
 /// Add a pending review comment. Returns `false` when GitHub couldn't place it
 /// (the line isn't part of the diff): `addPullRequestReviewThread` then returns
 /// `thread: null` with **no** GraphQL error, so success can't be assumed.
-pub fn add_pending_comment_api(
-    owner: &str,
-    name: &str,
-    number: i64,
-    login: &str,
-    pr_id: &str,
-    c: &PendingComment,
-) -> Result<bool> {
+pub fn add_pending_comment_api(owner: &str, name: &str, number: i64, login: &str, pr_id: &str, c: &PendingComment) -> Result<bool> {
     let review_id = ensure_pending_review(owner, name, number, login, pr_id)?;
     add_review_thread(&review_id, c)
 }
@@ -1578,8 +1279,7 @@ pub fn add_pending_comment_api(
 fn add_review_thread(review_id: &str, c: &PendingComment) -> Result<bool> {
     let review_id = review_id.to_string();
     let mut decls = "$r:ID!, $path:String!, $line:Int!, $body:String!, $side:DiffSide!".to_string();
-    let mut fields =
-        "pullRequestReviewId:$r, path:$path, line:$line, body:$body, side:$side".to_string();
+    let mut fields = "pullRequestReviewId:$r, path:$path, line:$line, body:$body, side:$side".to_string();
     let mut vars: Vec<(&str, Var)> = vec![
         ("r", review_id.clone().into()),
         ("path", c.path.clone().into()),
@@ -1595,15 +1295,12 @@ fn add_review_thread(review_id: &str, c: &PendingComment) -> Result<bool> {
     }
     let q = format!("mutation({decls}) {{ addPullRequestReviewThread(input:{{{fields}}}) {{ thread {{ id }} }} }}");
     let resp = gh_graphql(&q, &vars)?;
-    let placed = resp["data"]["addPullRequestReviewThread"]["thread"]["id"]
-        .as_str()
-        .is_some();
+    let placed = resp["data"]["addPullRequestReviewThread"]["thread"]["id"].as_str().is_some();
     Ok(placed)
 }
 
 pub fn delete_pending_comment_api(comment_id: &str) -> Result<()> {
-    let q =
-        "mutation($id:ID!) { deletePullRequestReviewComment(input:{id:$id}) { clientMutationId } }";
+    let q = "mutation($id:ID!) { deletePullRequestReviewComment(input:{id:$id}) { clientMutationId } }";
     gh_graphql(q, &[("id", comment_id.into())])?;
     Ok(())
 }
@@ -1614,15 +1311,7 @@ pub fn update_pending_comment_api(comment_id: &str, body: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn submit_review_api(
-    owner: &str,
-    name: &str,
-    number: i64,
-    login: &str,
-    pr_id: &str,
-    event: &str,
-    body: &str,
-) -> Result<()> {
+pub fn submit_review_api(owner: &str, name: &str, number: i64, login: &str, pr_id: &str, event: &str, body: &str) -> Result<()> {
     let review_id = ensure_pending_review(owner, name, number, login, pr_id)?;
     submit_review_id(&review_id, event, body)
 }
@@ -1677,12 +1366,8 @@ pub fn comment_from_json(v: &Value) -> Option<PendingComment> {
 
 pub fn load_local_comments(owner: &str, name: &str, number: i64) -> Vec<PendingComment> {
     let path = local_comments_path(owner, name, number);
-    let Ok(s) = std::fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    let Ok(v) = serde_json::from_str::<Value>(&s) else {
-        return Vec::new();
-    };
+    let Ok(s) = std::fs::read_to_string(path) else { return Vec::new() };
+    let Ok(v) = serde_json::from_str::<Value>(&s) else { return Vec::new() };
     v.as_array()
         .map(|arr| arr.iter().filter_map(comment_from_json).collect())
         .unwrap_or_default()
@@ -1760,10 +1445,7 @@ fn review_anchors(review_id: &str) -> Result<std::collections::HashSet<(String, 
     let mut out = std::collections::HashSet::new();
     if let Some(nodes) = d["data"]["node"]["comments"]["nodes"].as_array() {
         for c in nodes {
-            let line = c["line"]
-                .as_i64()
-                .or_else(|| c["originalLine"].as_i64())
-                .unwrap_or(0);
+            let line = c["line"].as_i64().or_else(|| c["originalLine"].as_i64()).unwrap_or(0);
             if let Some(path) = c["path"].as_str() {
                 out.insert((path.to_string(), line));
             }
@@ -1788,11 +1470,7 @@ fn dropped_from(
     posted: &[PendingComment],
     anchors: &std::collections::HashSet<(String, i64)>,
 ) -> Vec<PendingComment> {
-    posted
-        .iter()
-        .filter(|c| !anchors.contains(&(c.path.clone(), c.line)))
-        .cloned()
-        .collect()
+    posted.iter().filter(|c| !anchors.contains(&(c.path.clone(), c.line))).cloned().collect()
 }
 
 fn archive_path(owner: &str, name: &str, number: i64) -> PathBuf {
@@ -1826,11 +1504,7 @@ pub fn archive_comments(
         out.push('\n');
     }
     use std::io::Write;
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-    {
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         let _ = f.write_all(out.as_bytes());
     }
     path
@@ -1838,9 +1512,7 @@ pub fn archive_comments(
 
 /// The PR's archive, one batch per archive call, newest first.
 pub fn load_archive(owner: &str, name: &str, number: i64) -> Vec<ArchiveBatch> {
-    let Ok(text) = std::fs::read_to_string(archive_path(owner, name, number)) else {
-        return Vec::new();
-    };
+    let Ok(text) = std::fs::read_to_string(archive_path(owner, name, number)) else { return Vec::new() };
     batches_from_jsonl(&text)
 }
 
@@ -1850,21 +1522,13 @@ pub fn load_archive(owner: &str, name: &str, number: i64) -> Vec<ArchiveBatch> {
 fn batches_from_jsonl(text: &str) -> Vec<ArchiveBatch> {
     let mut out: Vec<ArchiveBatch> = Vec::new();
     for line in text.lines() {
-        let Ok(v) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        let Some(comment) = comment_from_json(&v["comment"]) else {
-            continue;
-        };
+        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+        let Some(comment) = comment_from_json(&v["comment"]) else { continue };
         let at = v["at"].as_i64().unwrap_or(0);
         let kind = v["kind"].as_str().unwrap_or("").to_string();
         match out.last_mut() {
             Some(b) if b.at == at && b.kind == kind => b.comments.push(comment),
-            _ => out.push(ArchiveBatch {
-                at,
-                kind,
-                comments: vec![comment],
-            }),
+            _ => out.push(ArchiveBatch { at, kind, comments: vec![comment] }),
         }
     }
     out.reverse();
@@ -1913,9 +1577,7 @@ pub fn save_seen(owner: &str, name: &str, number: i64, seen: &HashMap<String, Ha
 fn session_file() -> PathBuf {
     let cache = std::env::var("XDG_CACHE_HOME")
         .unwrap_or_else(|_| format!("{}/.cache", std::env::var("HOME").unwrap_or_default()));
-    PathBuf::from(cache)
-        .join("gh-review-ui")
-        .join("last-pr.json")
+    PathBuf::from(cache).join("gh-review-ui").join("last-pr.json")
 }
 
 pub fn save_last_pr(owner: &str, name: &str, number: i64) {
@@ -1944,14 +1606,9 @@ fn view_file() -> PathBuf {
 
 /// The diff modes the last session left on: side by side, and whitespace hidden.
 pub fn load_view_modes() -> (bool, bool) {
-    let data: Option<Value> = std::fs::read_to_string(view_file())
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok());
-    let flag = |key: &str| {
-        data.as_ref()
-            .and_then(|d| d[key].as_bool())
-            .unwrap_or(false)
-    };
+    let data: Option<Value> =
+        std::fs::read_to_string(view_file()).ok().and_then(|s| serde_json::from_str(&s).ok());
+    let flag = |key: &str| data.as_ref().and_then(|d| d[key].as_bool()).unwrap_or(false);
     (flag("side_by_side"), flag("ignore_whitespace"))
 }
 
@@ -1973,18 +1630,9 @@ mod tests {
     fn parse_pr_number_reads_numbers_and_urls() {
         assert_eq!(parse_pr_number(" 123 "), Some(123));
         assert_eq!(parse_pr_number("#123"), Some(123));
-        assert_eq!(
-            parse_pr_number("https://github.com/o/r/pull/123"),
-            Some(123)
-        );
-        assert_eq!(
-            parse_pr_number("https://github.com/o/r/pull/123/files?w=1"),
-            Some(123)
-        );
-        assert_eq!(
-            parse_pr_number("https://github.com/o/r/pull/123#issuecomment-9"),
-            Some(123)
-        );
+        assert_eq!(parse_pr_number("https://github.com/o/r/pull/123"), Some(123));
+        assert_eq!(parse_pr_number("https://github.com/o/r/pull/123/files?w=1"), Some(123));
+        assert_eq!(parse_pr_number("https://github.com/o/r/pull/123#issuecomment-9"), Some(123));
         assert_eq!(parse_pr_number("abc"), None);
         assert_eq!(parse_pr_number("0"), None);
         assert_eq!(parse_pr_number("123-fix"), None);
@@ -1994,24 +1642,15 @@ mod tests {
     fn parse_branch_name_reads_names_and_tree_urls() {
         assert_eq!(parse_branch_name(" main "), Some("main".into()));
         assert_eq!(parse_branch_name("gvdn/fix-x"), Some("gvdn/fix-x".into()));
-        assert_eq!(
-            parse_branch_name("https://github.com/o/r/tree/gvdn/fix-x"),
-            Some("gvdn/fix-x".into())
-        );
-        assert_eq!(
-            parse_branch_name("https://github.com/o/r/tree/main/?x=1"),
-            Some("main".into())
-        );
+        assert_eq!(parse_branch_name("https://github.com/o/r/tree/gvdn/fix-x"), Some("gvdn/fix-x".into()));
+        assert_eq!(parse_branch_name("https://github.com/o/r/tree/main/?x=1"), Some("main".into()));
         assert_eq!(parse_branch_name("two words"), None);
         assert_eq!(parse_branch_name("--force"), None);
         assert_eq!(parse_branch_name(""), None);
     }
 
     fn diff_of(entries: &[(&str, &str)]) -> Diff {
-        entries
-            .iter()
-            .map(|(p, d)| (p.to_string(), d.lines().map(String::from).collect()))
-            .collect()
+        entries.iter().map(|(p, d)| (p.to_string(), d.lines().map(String::from).collect())).collect()
     }
 
     #[test]
@@ -2052,14 +1691,9 @@ mod tests {
             "{\"at\":20,\"kind\":\"claude\",\"comment\":{\"path\":\"d\",\"line\":4,\"body\":\"w\"}}\n",
         );
         let batches = batches_from_jsonl(text);
-        let shape: Vec<(i64, &str, usize)> = batches
-            .iter()
-            .map(|b| (b.at, b.kind.as_str(), b.comments.len()))
-            .collect();
-        assert_eq!(
-            shape,
-            vec![(20, "claude", 1), (10, "refused", 1), (10, "posted", 2)]
-        );
+        let shape: Vec<(i64, &str, usize)> =
+            batches.iter().map(|b| (b.at, b.kind.as_str(), b.comments.len())).collect();
+        assert_eq!(shape, vec![(20, "claude", 1), (10, "refused", 1), (10, "posted", 2)]);
         assert_eq!(batches[2].comments[1].path, "b");
         assert_eq!(batches[2].comments[1].body, "y");
     }
@@ -2102,13 +1736,7 @@ mod tests {
         })
     }
 
-    fn thread_node(
-        id: &str,
-        resolved: bool,
-        outdated: bool,
-        line: Value,
-        comments: Value,
-    ) -> Value {
+    fn thread_node(id: &str, resolved: bool, outdated: bool, line: Value, comments: Value) -> Value {
         json!({
             "id": id,
             "isResolved": resolved,
@@ -2128,27 +1756,9 @@ mod tests {
     fn the_parser_keeps_only_what_is_still_open_and_not_ours() {
         let page = threads_page(
             json!([
-                thread_node(
-                    "open",
-                    false,
-                    false,
-                    json!(7),
-                    json!([comment_node("bob", "why?", "APPROVED")])
-                ),
-                thread_node(
-                    "done",
-                    true,
-                    false,
-                    json!(7),
-                    json!([comment_node("bob", "ok", "APPROVED")])
-                ),
-                thread_node(
-                    "mine",
-                    false,
-                    false,
-                    json!(7),
-                    json!([comment_node("me", "draft", "PENDING")])
-                ),
+                thread_node("open", false, false, json!(7), json!([comment_node("bob", "why?", "APPROVED")])),
+                thread_node("done", true, false, json!(7), json!([comment_node("bob", "ok", "APPROVED")])),
+                thread_node("mine", false, false, json!(7), json!([comment_node("me", "draft", "PENDING")])),
             ]),
             None,
         );
@@ -2166,22 +1776,13 @@ mod tests {
     fn another_authors_draft_and_our_answers_stay() {
         let page = threads_page(
             json!([
-                thread_node(
-                    "theirs",
-                    false,
-                    false,
-                    json!(7),
-                    json!([comment_node("bob", "hmm", "PENDING")])
-                ),
+                thread_node("theirs", false, false, json!(7), json!([comment_node("bob", "hmm", "PENDING")])),
                 thread_node(
                     "answered",
                     false,
                     false,
                     json!(7),
-                    json!([
-                        comment_node("bob", "why?", "APPROVED"),
-                        comment_node("me", "because", "COMMENTED")
-                    ]),
+                    json!([comment_node("bob", "why?", "APPROVED"), comment_node("me", "because", "COMMENTED")]),
                 ),
             ]),
             None,
@@ -2196,13 +1797,7 @@ mod tests {
     #[test]
     fn an_outdated_thread_keeps_its_original_line() {
         let page = threads_page(
-            json!([thread_node(
-                "old",
-                false,
-                true,
-                json!(null),
-                json!([comment_node("bob", "stale", "APPROVED")])
-            )]),
+            json!([thread_node("old", false, true, json!(null), json!([comment_node("bob", "stale", "APPROVED")]))]),
             None,
         );
         let out = parse_review_threads(&page, "me");
@@ -2215,23 +1810,11 @@ mod tests {
     #[test]
     fn the_pages_add_up() {
         let first = threads_page(
-            json!([thread_node(
-                "t1",
-                false,
-                false,
-                json!(1),
-                json!([comment_node("bob", "a", "APPROVED")])
-            )]),
+            json!([thread_node("t1", false, false, json!(1), json!([comment_node("bob", "a", "APPROVED")]))]),
             Some("cursor"),
         );
         let second = threads_page(
-            json!([thread_node(
-                "t2",
-                false,
-                false,
-                json!(2),
-                json!([comment_node("ann", "b", "APPROVED")])
-            )]),
+            json!([thread_node("t2", false, false, json!(2), json!([comment_node("ann", "b", "APPROVED")]))]),
             None,
         );
         assert_eq!(first["pageInfo"]["hasNextPage"], json!(true));
@@ -2247,13 +1830,7 @@ mod tests {
     #[test]
     fn a_thread_of_our_own_draft_alone_disappears() {
         let page = threads_page(
-            json!([thread_node(
-                "mine",
-                false,
-                false,
-                json!(7),
-                json!([comment_node("me", "draft", "PENDING")])
-            )]),
+            json!([thread_node("mine", false, false, json!(7), json!([comment_node("me", "draft", "PENDING")]))]),
             None,
         );
         assert!(parse_review_threads(&page, "me").is_empty());
@@ -2302,10 +1879,7 @@ mod tests {
             changed_lines(diff_of(&[("a.rs", moved)]).get("a.rs")),
         );
         // A file the other side does not mention at all.
-        assert_ne!(
-            changed_lines(diff_of(&[("a.rs", base)]).get("a.rs")),
-            changed_lines(None)
-        );
+        assert_ne!(changed_lines(diff_of(&[("a.rs", base)]).get("a.rs")), changed_lines(None));
         assert!(changed_lines(None).is_empty());
     }
 
@@ -2339,10 +1913,7 @@ mod tests {
         assert_eq!(commits[0].author, "Ada");
         assert_eq!(commits[0].date, "2026-09-07T10:00:00+02:00");
         assert_eq!(commits[1].oid, "bbb222");
-        assert_eq!(
-            commits[1].body, "",
-            "an empty body is empty, not the next field"
-        );
+        assert_eq!(commits[1].body, "", "an empty body is empty, not the next field");
     }
 
     /// The whole point of reading the log: what is not on a remote is still
@@ -2376,10 +1947,7 @@ mod tests {
         let commits = commits_from_gh(&v);
         assert_eq!(commits[0].oid, "new");
         assert_eq!(commits[1].author, "ada");
-        assert_eq!(
-            commits[0].author, "Bo",
-            "a name stands in for a missing login"
-        );
+        assert_eq!(commits[0].author, "Bo", "a name stands in for a missing login");
         assert!(commits.iter().all(|c| c.pushed));
     }
 
@@ -2437,11 +2005,7 @@ mod worktree_sharing_tests {
             .env("GIT_COMMITTER_EMAIL", "t@t")
             .output()
             .unwrap();
-        assert!(
-            out.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
     }
 
     /// A repo with one extra worktree, standing in for one dashdoc-manager
@@ -2458,17 +2022,7 @@ mod worktree_sharing_tests {
 
         let wt = root.join("elsewhere/feat-x");
         std::fs::create_dir_all(wt.parent().unwrap()).unwrap();
-        git(
-            &repo,
-            &[
-                "worktree",
-                "add",
-                "-q",
-                "-b",
-                "feat/x",
-                wt.to_str().unwrap(),
-            ],
-        );
+        git(&repo, &["worktree", "add", "-q", "-b", "feat/x", wt.to_str().unwrap()]);
         (root, repo)
     }
 
@@ -2486,10 +2040,7 @@ mod worktree_sharing_tests {
     #[test]
     fn a_branch_nobody_has_checked_out_is_not_found() {
         let (root, repo) = fixture("missing");
-        assert_eq!(
-            worktree_for_branch(repo.to_str().unwrap(), "feat/nope"),
-            None
-        );
+        assert_eq!(worktree_for_branch(repo.to_str().unwrap(), "feat/nope"), None);
         // The main checkout's own branch is still reported, since it is a
         // worktree too.
         assert!(worktree_for_branch(repo.to_str().unwrap(), "dev").is_some());
@@ -2514,15 +2065,7 @@ mod worktree_sharing_tests {
         git(&origin, &["commit", "-qm", "initial"]);
 
         let clone = root.join("clone");
-        git(
-            &origin,
-            &[
-                "clone",
-                "-q",
-                origin.to_str().unwrap(),
-                clone.to_str().unwrap(),
-            ],
-        );
+        git(&origin, &["clone", "-q", origin.to_str().unwrap(), clone.to_str().unwrap()]);
         git(&clone, &["checkout", "-q", "-b", "feat/x"]);
         std::fs::write(clone.join("a.txt"), "b\n").unwrap();
         git(&clone, &["commit", "-qam", "feat: local work"]);
@@ -2531,10 +2074,8 @@ mod worktree_sharing_tests {
 
     #[test]
     fn batch_output_pairs_with_what_was_asked() {
-        let asked: Vec<String> = ["aaa1111", "bbb2222", "ccc3333", "ddd4444"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
+        let asked: Vec<String> =
+            ["aaa1111", "bbb2222", "ccc3333", "ddd4444"].iter().map(|s| s.to_string()).collect();
         let mut out = Vec::new();
         out.extend_from_slice(b"aaa1111111111111111111111111111111111111 blob 6\nhello\n\n");
         out.extend_from_slice(b"bbb2222 missing\n");
@@ -2599,11 +2140,7 @@ mod range_diff_tests {
             .env("GIT_COMMITTER_EMAIL", "t@t")
             .output()
             .unwrap();
-        assert!(
-            out.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8_lossy(&out.stdout).trim().to_string()
     }
 
@@ -2698,11 +2235,7 @@ mod range_diff_tests {
 
         let (diff, info) = load_diff_range(wt, &last, &last, true).unwrap();
         let changed = |p: &str| -> Vec<String> {
-            diff[p]
-                .iter()
-                .filter(|l| crate::diff::is_add(l) || crate::diff::is_del(l))
-                .cloned()
-                .collect()
+            diff[p].iter().filter(|l| crate::diff::is_add(l) || crate::diff::is_del(l)).cloned().collect()
         };
         assert_eq!(changed("code.py"), ["+    if y:"]);
         assert!(changed("indent.txt").is_empty());
@@ -2710,13 +2243,7 @@ mod range_diff_tests {
         assert_eq!(diff["indent.txt"].len(), info["indent.txt"].len());
 
         let (full, _) = load_diff_range(wt, &last, &last, false).unwrap();
-        assert_eq!(
-            full["code.py"]
-                .iter()
-                .filter(|l| crate::diff::is_del(l))
-                .count(),
-            1
-        );
+        assert_eq!(full["code.py"].iter().filter(|l| crate::diff::is_del(l)).count(), 1);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

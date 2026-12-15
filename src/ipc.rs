@@ -289,10 +289,7 @@ mod tests {
             None,
             "an empty path is not a request"
         );
-        assert_eq!(
-            parse_request("commit abc1234"),
-            Some(Request::Commit(vec!["abc1234".into()]))
-        );
+        assert_eq!(parse_request("commit abc1234"), Some(Request::Commit(vec!["abc1234".into()])));
         assert_eq!(
             parse_request("commit abc1234 def5678"),
             Some(Request::Commit(vec!["abc1234".into(), "def5678".into()])),

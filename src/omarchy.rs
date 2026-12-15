@@ -59,9 +59,7 @@ pub fn parse_toml(text: &str) -> HashMap<String, String> {
         if line.starts_with('#') || line.starts_with('[') {
             continue;
         }
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
+        let Some((key, value)) = line.split_once('=') else { continue };
         let value = value.trim();
         let Some(value) = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')) else {
             continue;
@@ -144,9 +142,7 @@ mod tests {
 
     #[test]
     fn only_quoted_pairs_are_read() {
-        let map = parse_toml(
-            "# a comment\n[section]\nmode = \"dark\"\nbare = value\nempty\n a = \"b\" \n",
-        );
+        let map = parse_toml("# a comment\n[section]\nmode = \"dark\"\nbare = value\nempty\n a = \"b\" \n");
         assert_eq!(map.get("mode").map(String::as_str), Some("dark"));
         assert_eq!(map.get("a").map(String::as_str), Some("b"));
         assert_eq!(map.len(), 2);

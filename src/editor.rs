@@ -26,19 +26,14 @@ fn cache_dir() -> PathBuf {
 pub fn ask_claude(st: &mut State, prompt: &str, cwd: &str) -> Result<(), String> {
     let dir = cache_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let ts = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
+    let ts = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let file = dir.join(format!("ask-{ts}.txt"));
     std::fs::write(&file, prompt).map_err(|e| e.to_string())?;
     let fp = file.display().to_string();
     // Read the prompt, delete the temp file, then hand off to claude in
     // auto-mode (skip permission prompts so it can read files freely).
-    let script = format!(
-        "{}p=\"$(cat '{fp}')\"; rm -f '{fp}'; exec claude --dangerously-skip-permissions \"$p\"",
-        telemetry_env_sh(st)
-    );
+    let script =
+        format!("{}p=\"$(cat '{fp}')\"; rm -f '{fp}'; exec claude --dangerously-skip-permissions \"$p\"", telemetry_env_sh(st));
     if !in_group() {
         hypr_toggle_group();
         st.entered_group = true;
@@ -121,10 +116,7 @@ fn base64(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
     for chunk in bytes.chunks(3) {
-        let n = chunk
-            .iter()
-            .enumerate()
-            .fold(0u32, |n, (i, b)| n | (*b as u32) << (16 - 8 * i));
+        let n = chunk.iter().enumerate().fold(0u32, |n, (i, b)| n | (*b as u32) << (16 - 8 * i));
         for i in 0..4 {
             if i <= chunk.len() {
                 out.push(TABLE[(n >> (18 - 6 * i) & 63) as usize] as char);
@@ -153,10 +145,7 @@ fn window_exists(title: &str) -> bool {
         .output()
         .ok()
         .and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok())
-        .and_then(|v| {
-            v.as_array()
-                .map(|a| a.iter().any(|w| w["title"].as_str() == Some(title)))
-        })
+        .and_then(|v| v.as_array().map(|a| a.iter().any(|w| w["title"].as_str() == Some(title))))
         .unwrap_or(false)
 }
 
@@ -169,9 +158,7 @@ pub fn send_to_manager(st: &State, prompt: &str, file_name: &str) -> Result<bool
     let manager = [st.active_worktree.as_str(), st.repo_root.as_str()]
         .into_iter()
         .find(|root| !root.is_empty() && crate::ipc::manager_listening(root));
-    let Some(root) = manager else {
-        return Ok(false);
-    };
+    let Some(root) = manager else { return Ok(false) };
     let dir = cache_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let file = dir.join(file_name);
@@ -186,11 +173,7 @@ pub fn send_to_manager(st: &State, prompt: &str, file_name: &str) -> Result<bool
 /// focused and driven through `wtype`; then a fresh window seeded with the
 /// prompt (worktree PR: grouped beside the TUI; local PR: workspace 4).
 pub fn send_review_to_claude(st: &mut State, prompt: &str) -> Result<&'static str, String> {
-    let cwd = if st.active_worktree.is_empty() {
-        st.repo_root.clone()
-    } else {
-        st.active_worktree.clone()
-    };
+    let cwd = if st.active_worktree.is_empty() { st.repo_root.clone() } else { st.active_worktree.clone() };
     let dir = cache_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 
@@ -215,25 +198,16 @@ pub fn send_review_to_claude(st: &mut State, prompt: &str) -> Result<&'static st
     }
 
     // Otherwise open a fresh window seeded with the whole prompt.
-    let ts = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
+    let ts = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let file = dir.join(format!("review-{ts}.txt"));
     std::fs::write(&file, prompt).map_err(|e| e.to_string())?;
     let fp = file.display().to_string();
-    let script = format!(
-        "{}p=\"$(cat '{fp}')\"; rm -f '{fp}'; exec claude --dangerously-skip-permissions \"$p\"",
-        telemetry_env_sh(st)
-    );
+    let script =
+        format!("{}p=\"$(cat '{fp}')\"; rm -f '{fp}'; exec claude --dangerously-skip-permissions \"$p\"", telemetry_env_sh(st));
     if st.local_mode {
         // Place it on workspace 4 silently via a window rule matched on the title.
         let _ = Command::new("hyprctl")
-            .args([
-                "keyword",
-                "windowrulev2",
-                &format!("workspace 4 silent, title:^{REVIEW_TITLE}$"),
-            ])
+            .args(["keyword", "windowrulev2", &format!("workspace 4 silent, title:^{REVIEW_TITLE}$")])
             .output();
     } else if !in_group() {
         hypr_toggle_group();
@@ -258,8 +232,7 @@ pub fn send_review_to_claude(st: &mut State, prompt: &str) -> Result<&'static st
 /// sessions get them from the environment. The file comes from
 /// `~/Dropbox/custom/dashdoc-ai-telemetry-setup`; without it Claude still starts.
 fn telemetry_env_sh(st: &State) -> &'static str {
-    if st.repo_owner.eq_ignore_ascii_case("dashdoc") && st.repo_name.eq_ignore_ascii_case("dashdoc")
-    {
+    if st.repo_owner.eq_ignore_ascii_case("dashdoc") && st.repo_name.eq_ignore_ascii_case("dashdoc") {
         "f=~/.config/dashdoc/ai-telemetry.env; [ -f \"$f\" ] && { set -a; . \"$f\"; set +a; }; "
     } else {
         ""
@@ -277,11 +250,7 @@ fn spawn_bash(script: &str, cwd: &str) {
     if !cwd.is_empty() {
         c.current_dir(cwd);
     }
-    let _ = c
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn();
+    let _ = c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
 }
 
 /// A stable per-checkout id (…/worktrees/owner__repo/pr-N → owner__repo__pr-N,
@@ -335,9 +304,7 @@ pub fn close_worktree_editor(sock: &str) {
 /// window, so `pid:<our own>` matches nothing at all. The window is found by
 /// walking up to whichever ancestor owns one.
 pub fn focus_self() {
-    let Some(address) = own_window_address() else {
-        return;
-    };
+    let Some(address) = own_window_address() else { return };
     hypr_focus(&format!("address:{address}"));
 }
 
@@ -354,19 +321,12 @@ fn own_window_address() -> Option<String> {
             _ => break,
         }
     }
-    let out = Command::new("hyprctl")
-        .args(["clients", "-j"])
-        .output()
-        .ok()?;
+    let out = Command::new("hyprctl").args(["clients", "-j"]).output().ok()?;
     let clients: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
     clients
         .as_array()?
         .iter()
-        .find(|c| {
-            c["pid"]
-                .as_u64()
-                .is_some_and(|p| ancestors.contains(&(p as u32)))
-        })
+        .find(|c| c["pid"].as_u64().is_some_and(|p| ancestors.contains(&(p as u32))))
         .and_then(|c| c["address"].as_str().map(str::to_string))
 }
 
@@ -383,6 +343,7 @@ fn parse_ppid(stat: &str) -> Option<u32> {
     let rest = &stat[stat.rfind(')')? + 1..];
     rest.split_whitespace().nth(1)?.parse().ok()
 }
+
 
 /// The shell form of a focus, for the scripts that run one alongside other
 /// commands. Same two shapes as [`hypr_dispatch`], chained so the old one runs
@@ -422,10 +383,7 @@ fn hypr_dispatch(lua: &str, legacy: &[&str]) -> bool {
 }
 
 fn hypr_focus(selector: &str) {
-    hypr_dispatch(
-        &format!("hl.dsp.focus({{window = \"{selector}\"}})"),
-        &["focuswindow", selector],
-    );
+    hypr_dispatch(&format!("hl.dsp.focus({{window = \"{selector}\"}})"), &["focuswindow", selector]);
 }
 
 fn hypr_toggle_group() {
@@ -508,9 +466,7 @@ pub fn open_in_dedicated_editor(st: &mut State, root: &str, abs_path: &str, line
 }
 
 fn git_head(dir: &str) -> Option<String> {
-    sh(&["git", "-C", dir, "rev-parse", "HEAD"])
-        .ok()
-        .map(|s| s.trim().to_string())
+    sh(&["git", "-C", dir, "rev-parse", "HEAD"]).ok().map(|s| s.trim().to_string())
 }
 
 /// Local checkouts that might already hold the PR head: the repo the app was
@@ -541,13 +497,11 @@ fn candidate_checkouts(st: &State) -> Vec<String> {
 fn editor_root(st: &State) -> String {
     let wt = st.active_worktree.trim_end_matches('/').to_string();
     // PR head = the commit the worktree is checked out at.
-    let pr_head = st.commits.first().map(|c| c.oid.clone()).or_else(|| {
-        if wt.is_empty() {
-            None
-        } else {
-            git_head(&wt)
-        }
-    });
+    let pr_head = st
+        .commits
+        .first()
+        .map(|c| c.oid.clone())
+        .or_else(|| if wt.is_empty() { None } else { git_head(&wt) });
     if let Some(head) = pr_head {
         for cand in candidate_checkouts(st) {
             if git_head(&cand).as_deref() == Some(head.as_str()) {
@@ -571,9 +525,7 @@ pub fn open_current_edit_in_editor(st: &mut State) {
         st.status = "No file selected.".into();
         return;
     };
-    let Some(entry) = st.edit_files.get(index).cloned() else {
-        return;
-    };
+    let Some(entry) = st.edit_files.get(index).cloned() else { return };
     if st.active_worktree.is_empty() {
         st.status = "No worktree.".into();
         return;
@@ -595,11 +547,7 @@ pub fn open_current_in_editor(st: &mut State, top: bool) {
         st.status = "No file selected.".into();
         return;
     };
-    let line = if top {
-        1
-    } else {
-        current_hunk_editor_line(st, &path)
-    };
+    let line = if top { 1 } else { current_hunk_editor_line(st, &path) };
     let root = editor_root(st).trim_end_matches('/').to_string();
     let abs = format!("{root}/{path}");
     open_in_dedicated_editor(st, &root, &abs, line);
@@ -617,14 +565,8 @@ mod tests {
     #[test]
     fn the_shell_focus_carries_both_shapes() {
         let sh = hypr_focus_sh("title:^ghr:x$");
-        assert!(
-            sh.contains(r#"hl.dsp.focus({window = "title:^ghr:x$"})"#),
-            "{sh}"
-        );
-        assert!(
-            sh.contains("|| hyprctl dispatch focuswindow 'title:^ghr:x$'"),
-            "{sh}"
-        );
+        assert!(sh.contains(r#"hl.dsp.focus({window = "title:^ghr:x$"})"#), "{sh}");
+        assert!(sh.contains("|| hyprctl dispatch focuswindow 'title:^ghr:x$'"), "{sh}");
     }
 
     #[test]
@@ -657,13 +599,7 @@ mod tests {
 
     #[test]
     fn worktree_id_from_path() {
-        assert_eq!(
-            worktree_id("/x/worktrees/owner__repo/pr-35"),
-            "owner__repo__pr-35"
-        );
-        assert_eq!(
-            worktree_id("/x/worktrees/owner__repo/pr-35/"),
-            "owner__repo__pr-35"
-        );
+        assert_eq!(worktree_id("/x/worktrees/owner__repo/pr-35"), "owner__repo__pr-35");
+        assert_eq!(worktree_id("/x/worktrees/owner__repo/pr-35/"), "owner__repo__pr-35");
     }
 }

@@ -5,8 +5,8 @@
 //! (they skip `(None, None)` rows), so they work either way.
 
 use crate::models::{
-    DiffMap, Focus, HunkMap, InfoMap, LineInfo, PendingComment, Range, ReviewThread, StageState,
-    State, TreeRow,
+    DiffMap, Focus, HunkMap, InfoMap, LineInfo, PendingComment, Range, ReviewThread, StageState, State,
+    TreeRow,
 };
 
 /// The three per-file maps backing `path`'s currently-shown diff: the PR review
@@ -14,11 +14,7 @@ use crate::models::{
 pub fn source_maps<'a>(st: &'a State, path: &str) -> (&'a DiffMap, &'a InfoMap, &'a HunkMap) {
     match is_local_diff(st, path) {
         false => (&st.diff_by_file, &st.info_by_file, &st.hunks_by_file),
-        true => (
-            &st.edit_diff_by_file,
-            &st.edit_info_by_file,
-            &st.edit_hunks_by_file,
-        ),
+        true => (&st.edit_diff_by_file, &st.edit_info_by_file, &st.edit_hunks_by_file),
     }
 }
 
@@ -34,10 +30,7 @@ pub fn info_lines<'a>(st: &'a State, path: &str) -> Option<&'a Vec<LineInfo>> {
 
 /// How much of `path`'s local change is staged.
 pub fn stage_state(st: &State, path: &str) -> StageState {
-    match (
-        st.staged_paths.contains(path),
-        st.unstaged_paths.contains(path),
-    ) {
+    match (st.staged_paths.contains(path), st.unstaged_paths.contains(path)) {
         (true, true) => StageState::Partial,
         (true, false) => StageState::Staged,
         _ => StageState::Unstaged,
@@ -82,9 +75,7 @@ pub fn edit_preview_path(st: &State) -> Option<String> {
 
 /// The file of the Pending-edits pane, while that pane has the focus.
 fn local_diff_path(st: &State) -> Option<String> {
-    (st.focus == Focus::Edits)
-        .then(|| edit_preview_path(st))
-        .flatten()
+    (st.focus == Focus::Edits).then(|| edit_preview_path(st)).flatten()
 }
 
 /// Whether the [0] pane is currently showing `path`'s *local* diff (from [4])
@@ -117,8 +108,8 @@ pub fn line_target(st: &State, path: &str, idx: usize) -> Option<(i64, String)> 
     let info = info_lines(st, path)?;
     let (old, new) = *info.get(idx)?;
     match (old, new) {
-        (None, Some(n)) => Some((n, "RIGHT".into())), // added
-        (Some(o), None) => Some((o, "LEFT".into())),  // deleted
+        (None, Some(n)) => Some((n, "RIGHT".into())),   // added
+        (Some(o), None) => Some((o, "LEFT".into())),    // deleted
         (Some(_), Some(n)) => Some((n, "RIGHT".into())), // context → new side
         (None, None) => None,
     }
@@ -144,9 +135,7 @@ pub fn hunk_comment_indices(st: &State, path: &str) -> Vec<usize> {
     let lines = diff_lines(st, path).unwrap_or(&empty);
     let empty_info = Vec::new();
     let info = info_lines(st, path).unwrap_or(&empty_info);
-    let Some((s, e)) = current_hunk_range(st, path) else {
-        return Vec::new();
-    };
+    let Some((s, e)) = current_hunk_range(st, path) else { return Vec::new() };
     // Expand from the change block out to the enclosing @@ section boundaries.
     let mut lo = s;
     while lo > 0 && !lines[lo - 1].starts_with("@@") {
@@ -156,9 +145,7 @@ pub fn hunk_comment_indices(st: &State, path: &str) -> Vec<usize> {
     while hi < lines.len() && !lines[hi].starts_with("@@") {
         hi += 1;
     }
-    (lo..hi)
-        .filter(|&i| info.get(i).map_or(false, |&t| t != (None, None)))
-        .collect()
+    (lo..hi).filter(|&i| info.get(i).map_or(false, |&t| t != (None, None))).collect()
 }
 
 /// Diff-line index of the first added/deleted line in the current hunk.
@@ -208,13 +195,7 @@ pub enum Stop {
 /// Diff-line index a comment anchored on `line`/`side` is drawn under.
 pub fn anchor_index(info: &[LineInfo], line: Option<i64>, side: &str) -> Option<usize> {
     let line = line?;
-    info.iter().position(|&(old, new)| {
-        if side == "LEFT" {
-            old == Some(line)
-        } else {
-            new == Some(line)
-        }
-    })
+    info.iter().position(|&(old, new)| if side == "LEFT" { old == Some(line) } else { new == Some(line) })
 }
 
 /// Where a thread hangs in `path`'s diff. `None` when the diff on screen has no
@@ -241,23 +222,13 @@ pub fn diff_stops(st: &State, path: &str) -> Vec<Stop> {
         .collect();
     if !is_local_diff(st, path) {
         let info = info_lines(st, path);
-        for (i, c) in st
-            .pending
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| c.path == path)
-        {
+        for (i, c) in st.pending.iter().enumerate().filter(|(_, c)| c.path == path) {
             let at = info.and_then(|inf| anchor_index(inf, Some(c.line), &c.side));
             if let Some(at) = at {
                 keyed.push(((at, 2, i), Stop::Pending(i)));
             }
         }
-        for (i, t) in st
-            .threads
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| t.path == path)
-        {
+        for (i, t) in st.threads.iter().enumerate().filter(|(_, t)| t.path == path) {
             match info.and_then(|inf| anchor_index(inf, t.line, &t.side)) {
                 Some(at) => keyed.push(((at, 3, i), Stop::Thread(i))),
                 None => keyed.push(((0, 0, i), Stop::Thread(i))),
@@ -322,11 +293,7 @@ pub fn step_stop(st: &mut State, direction: i64) {
         // The reveal of a tall stop puts its top on screen, so the last stop
         // stays put rather than jump back to its start.
         let last = diff_stops(st, &path).len().saturating_sub(1);
-        let at_edge = if direction > 0 {
-            st.diff_stop_idx >= last
-        } else {
-            st.diff_stop_idx == 0
-        };
+        let at_edge = if direction > 0 { st.diff_stop_idx >= last } else { st.diff_stop_idx == 0 };
         if at_edge && lo < v.end_line && hi > v.start_line {
             return;
         }
@@ -391,11 +358,7 @@ pub fn hunk_for_comment(st: &State, c: &PendingComment) -> (Vec<String>, Option<
 
     let mut target = None;
     for (i, &(old, new)) in info.iter().enumerate() {
-        let hit = if c.side == "LEFT" {
-            old == Some(c.line)
-        } else {
-            new == Some(c.line)
-        };
+        let hit = if c.side == "LEFT" { old == Some(c.line) } else { new == Some(c.line) };
         if hit {
             target = Some(i);
             break;
@@ -414,23 +377,14 @@ pub fn hunk_for_comment(st: &State, c: &PendingComment) -> (Vec<String>, Option<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{
-        DiffView, EditEntry, EditKind, FileEntry, PendingComment, ReviewThread, TreeRow,
-    };
+    use crate::models::{DiffView, EditEntry, EditKind, FileEntry, PendingComment, ReviewThread, TreeRow};
 
     /// Focus the Pending-edits pane on `path`, which shows its local diff.
     pub(crate) fn show_local(st: &mut State, path: &str) {
         st.focus = Focus::Edits;
-        st.edit_files = vec![EditEntry {
-            path: path.into(),
-            kind: EditKind::Modified,
-        }];
+        st.edit_files = vec![EditEntry { path: path.into(), kind: EditKind::Modified }];
         crate::tree::rebuild_edits(st);
-        st.edit_idx = st
-            .edit_tree
-            .iter()
-            .position(|r| matches!(r, TreeRow::File { .. }))
-            .unwrap();
+        st.edit_idx = st.edit_tree.iter().position(|r| matches!(r, TreeRow::File { .. })).unwrap();
     }
 
     /// However much of a file is staged, its local diff is the whole change
@@ -438,11 +392,7 @@ mod tests {
     #[test]
     fn a_partly_staged_file_shows_its_change_against_head() {
         let mut st = State::default();
-        let combined = vec![
-            "@@ -1,2 +1,2 @@".to_string(),
-            "-old".to_string(),
-            "+new".to_string(),
-        ];
+        let combined = vec!["@@ -1,2 +1,2 @@".to_string(), "-old".to_string(), "+new".to_string()];
         st.edit_diff_by_file.insert("f.rs".into(), combined.clone());
         show_local(&mut st, "f.rs");
         st.staged_paths.insert("f.rs".into());
@@ -451,45 +401,26 @@ mod tests {
         assert_eq!(stage_state(&st, "f.rs"), StageState::Partial);
         assert_eq!(diff_lines(&st, "f.rs"), Some(&combined));
         // The review diff of the same path is another thing entirely.
-        st.diff_by_file
-            .insert("f.rs".into(), vec!["@@ -1 +1 @@".to_string()]);
+        st.diff_by_file.insert("f.rs".into(), vec!["@@ -1 +1 @@".to_string()]);
         st.focus = Focus::Files;
         assert_eq!(diff_lines(&st, "f.rs").map(Vec::len), Some(1));
     }
 
     fn diff_state() -> State {
         let mut st = State::default();
-        st.files = vec![FileEntry {
-            path: "f.py".into(),
-            viewed: false,
-        }];
-        st.tree = vec![TreeRow::File {
-            depth: 0,
-            name: "f.py".into(),
-            index: 0,
-        }];
+        st.files = vec![FileEntry { path: "f.py".into(), viewed: false }];
+        st.tree = vec![TreeRow::File { depth: 0, name: "f.py".into(), index: 0 }];
         st.file_idx = 0;
         let lines = vec![
-            "@@ -1,2 +1,3 @@",
-            " ctx",
-            "+added",
-            "+added2",
-            "@@ -10,1 +11,2 @@",
-            " keep",
-            "-removed",
+            "@@ -1,2 +1,3 @@", " ctx", "+added", "+added2",
+            "@@ -10,1 +11,2 @@", " keep", "-removed",
         ];
-        st.diff_by_file
-            .insert("f.py".into(), lines.iter().map(|s| s.to_string()).collect());
+        st.diff_by_file.insert("f.py".into(), lines.iter().map(|s| s.to_string()).collect());
         st.info_by_file.insert(
             "f.py".into(),
             vec![
-                (None, None),
-                (Some(1), Some(1)),
-                (None, Some(2)),
-                (None, Some(3)),
-                (None, None),
-                (Some(11), Some(11)),
-                (Some(12), None),
+                (None, None), (Some(1), Some(1)), (None, Some(2)), (None, Some(3)),
+                (None, None), (Some(11), Some(11)), (Some(12), None),
             ],
         );
         // manual @@-based ranges — helpers must still work via the (None,None) skip
@@ -522,33 +453,17 @@ mod tests {
     #[test]
     fn a_stop_taller_than_the_pane_scrolls_before_the_next_stop() {
         let mut st = diff_state();
-        st.hunks_by_file
-            .insert("f.py".into(), vec![(0, 30), (30, 35)]);
-        st.diff_by_file
-            .get_mut("f.py")
-            .unwrap()
-            .resize(35, " x".into());
-        st.info_by_file
-            .get_mut("f.py")
-            .unwrap()
-            .resize(35, (Some(1), Some(1)));
-        st.diff_view = DiffView {
-            start_line: 0,
-            end_line: 10,
-        };
+        st.hunks_by_file.insert("f.py".into(), vec![(0, 30), (30, 35)]);
+        st.diff_by_file.get_mut("f.py").unwrap().resize(35, " x".into());
+        st.info_by_file.get_mut("f.py").unwrap().resize(35, (Some(1), Some(1)));
+        st.diff_view = DiffView { start_line: 0, end_line: 10 };
         step_stop(&mut st, 1);
         assert_eq!((st.diff_scroll, st.diff_stop_idx), (3, 0));
-        st.diff_view = DiffView {
-            start_line: 3,
-            end_line: 13,
-        };
+        st.diff_view = DiffView { start_line: 3, end_line: 13 };
         step_stop(&mut st, -1);
         assert_eq!((st.diff_scroll, st.diff_stop_idx), (0, 0));
         st.diff_scroll = 25;
-        st.diff_view = DiffView {
-            start_line: 25,
-            end_line: 35,
-        };
+        st.diff_view = DiffView { start_line: 25, end_line: 35 };
         step_stop(&mut st, 1);
         assert_eq!((st.diff_scroll, st.diff_stop_idx), (25, 1));
     }
@@ -557,24 +472,12 @@ mod tests {
     fn the_last_tall_stop_keeps_its_scroll() {
         let mut st = diff_state();
         st.hunks_by_file.insert("f.py".into(), vec![(0, 35)]);
-        st.diff_by_file
-            .get_mut("f.py")
-            .unwrap()
-            .resize(35, " x".into());
-        st.info_by_file
-            .get_mut("f.py")
-            .unwrap()
-            .resize(35, (Some(1), Some(1)));
+        st.diff_by_file.get_mut("f.py").unwrap().resize(35, " x".into());
+        st.info_by_file.get_mut("f.py").unwrap().resize(35, (Some(1), Some(1)));
         st.diff_scroll = 25;
-        st.diff_view = DiffView {
-            start_line: 25,
-            end_line: 35,
-        };
+        st.diff_view = DiffView { start_line: 25, end_line: 35 };
         step_stop(&mut st, 1);
-        assert_eq!(
-            (st.diff_scroll, st.diff_stop_idx, st.diff_reveal_pending),
-            (25, 0, false)
-        );
+        assert_eq!((st.diff_scroll, st.diff_stop_idx, st.diff_reveal_pending), (25, 0, false));
     }
 
     #[test]
@@ -657,12 +560,7 @@ mod tests {
         st.threads = vec![thread(Some(12), "LEFT")];
         assert_eq!(
             diff_stops(&st, "f.py"),
-            vec![
-                Stop::Block(0),
-                Stop::Pending(0),
-                Stop::Block(1),
-                Stop::Thread(0)
-            ],
+            vec![Stop::Block(0), Stop::Pending(0), Stop::Block(1), Stop::Thread(0)],
         );
     }
 
@@ -673,20 +571,12 @@ mod tests {
         let raw = "diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1,2 +1,3 @@\n ctx\n+added\n tail\n";
         let (lines, info) = parse_diff(raw);
         let mut st = State {
-            files: vec![FileEntry {
-                path: "f".into(),
-                viewed: false,
-            }],
-            tree: vec![TreeRow::File {
-                depth: 0,
-                name: "f".into(),
-                index: 0,
-            }],
+            files: vec![FileEntry { path: "f".into(), viewed: false }],
+            tree: vec![TreeRow::File { depth: 0, name: "f".into(), index: 0 }],
             pending: vec![comment_on("f", 1, "RIGHT")],
             ..Default::default()
         };
-        st.hunks_by_file
-            .insert("f".into(), compute_hunks(&lines["f"]));
+        st.hunks_by_file.insert("f".into(), compute_hunks(&lines["f"]));
         st.diff_by_file = lines;
         st.info_by_file = info;
         assert_eq!(diff_stops(&st, "f"), vec![Stop::Pending(0), Stop::Block(0)]);
@@ -711,12 +601,7 @@ mod tests {
         st.threads = vec![thread(None, "RIGHT"), thread(Some(2), "RIGHT")];
         assert_eq!(
             diff_stops(&st, "f.py"),
-            vec![
-                Stop::Thread(0),
-                Stop::Block(0),
-                Stop::Thread(1),
-                Stop::Block(1)
-            ],
+            vec![Stop::Thread(0), Stop::Block(0), Stop::Thread(1), Stop::Block(1)],
         );
         assert!(thread_anchor(&st, "f.py", &st.threads[0]).is_none());
     }
@@ -741,17 +626,11 @@ mod tests {
     fn a_local_diff_stops_on_blocks_alone() {
         let mut st = diff_state();
         st.pending = vec![comment(3, "RIGHT")];
-        st.edit_diff_by_file
-            .insert("f.py".into(), st.diff_by_file["f.py"].clone());
-        st.edit_info_by_file
-            .insert("f.py".into(), st.info_by_file["f.py"].clone());
-        st.edit_hunks_by_file
-            .insert("f.py".into(), st.hunks_by_file["f.py"].clone());
+        st.edit_diff_by_file.insert("f.py".into(), st.diff_by_file["f.py"].clone());
+        st.edit_info_by_file.insert("f.py".into(), st.info_by_file["f.py"].clone());
+        st.edit_hunks_by_file.insert("f.py".into(), st.hunks_by_file["f.py"].clone());
         show_local(&mut st, "f.py");
-        assert_eq!(
-            diff_stops(&st, "f.py"),
-            vec![Stop::Block(0), Stop::Block(1)]
-        );
+        assert_eq!(diff_stops(&st, "f.py"), vec![Stop::Block(0), Stop::Block(1)]);
     }
 
     #[test]
@@ -761,32 +640,18 @@ mod tests {
 -test\n+test2\n context\n-test3\n+test4\n";
         let (lines, info) = parse_diff(raw);
         let mut st = State::default();
-        st.files = vec![FileEntry {
-            path: "f".into(),
-            viewed: false,
-        }];
-        st.tree = vec![TreeRow::File {
-            depth: 0,
-            name: "f".into(),
-            index: 0,
-        }];
+        st.files = vec![FileEntry { path: "f".into(), viewed: false }];
+        st.tree = vec![TreeRow::File { depth: 0, name: "f".into(), index: 0 }];
         st.file_idx = 0;
-        st.hunks_by_file
-            .insert("f".into(), compute_hunks(&lines["f"]));
+        st.hunks_by_file.insert("f".into(), compute_hunks(&lines["f"]));
         st.diff_by_file = lines;
         st.info_by_file = info;
         assert_eq!(st.hunks_by_file["f"].len(), 2);
         let l = st.diff_by_file["f"].clone();
-        let idx0: Vec<String> = hunk_line_indices(&st, "f")
-            .iter()
-            .map(|&i| l[i].clone())
-            .collect();
+        let idx0: Vec<String> = hunk_line_indices(&st, "f").iter().map(|&i| l[i].clone()).collect();
         assert_eq!(idx0, ["-test", "+test2"]);
         jump_hunk(&mut st, 1);
-        let idx1: Vec<String> = hunk_line_indices(&st, "f")
-            .iter()
-            .map(|&i| l[i].clone())
-            .collect();
+        let idx1: Vec<String> = hunk_line_indices(&st, "f").iter().map(|&i| l[i].clone()).collect();
         assert_eq!(idx1, ["-test3", "+test4"]);
     }
 }

@@ -217,12 +217,8 @@ impl Palette {
     /// The line numbers of a diff row.
     pub fn number(&self, kind: DiffKind, current: bool) -> Style {
         match kind {
-            DiffKind::Add => self
-                .row(kind, current)
-                .fg(self.color(|c| c.green, Color::Green)),
-            DiffKind::Del => self
-                .row(kind, current)
-                .fg(self.color(|c| c.red, Color::Red)),
+            DiffKind::Add => self.row(kind, current).fg(self.color(|c| c.green, Color::Green)),
+            DiffKind::Del => self.row(kind, current).fg(self.color(|c| c.red, Color::Red)),
             _ => dim_of(self),
         }
     }
@@ -230,23 +226,18 @@ impl Palette {
     /// The body of a review thread: the theme's own text on a faint band of
     /// the selection color, which keeps it apart from our cyan drafts.
     pub fn thread_row(&self) -> Style {
-        Style::default()
-            .bg(self.thread_bg)
-            .fg(self.color(|c| c.foreground, Color::Reset))
+        Style::default().bg(self.thread_bg).fg(self.color(|c| c.foreground, Color::Reset))
     }
 
     /// The `● @author · 2h ago` line of a review thread.
     pub fn thread_head(&self) -> Style {
-        self.thread_row()
-            .fg(self.color(|c| c.dark_foreground, Color::DarkGray))
+        self.thread_row().fg(self.color(|c| c.dark_foreground, Color::DarkGray))
     }
 
     /// The line the comment picker points at.
     pub fn selected(&self) -> Style {
         match &self.theme {
-            Some(c) => Style::default()
-                .bg(rgb(c.selection))
-                .fg(rgb(c.bright_foreground)),
+            Some(c) => Style::default().bg(rgb(c.selection)).fg(rgb(c.bright_foreground)),
             None => Style::default().add_modifier(Modifier::REVERSED),
         }
     }
@@ -298,12 +289,7 @@ fn ansi_token(token: Token) -> Style {
 
 /// `GH_REVIEW_UI_THEME`, when it names an appearance.
 pub fn forced_appearance() -> Option<Appearance> {
-    match std::env::var("GH_REVIEW_UI_THEME")
-        .ok()?
-        .trim()
-        .to_ascii_lowercase()
-        .as_str()
-    {
+    match std::env::var("GH_REVIEW_UI_THEME").ok()?.trim().to_ascii_lowercase().as_str() {
         "light" => Some(Appearance::Light),
         "dark" => Some(Appearance::Dark),
         _ => None,
@@ -319,11 +305,7 @@ pub fn parse_osc11(reply: &str) -> Option<Appearance> {
     let mut parts = spec.split('/').map(hex_channel);
     let (r, g, b) = (parts.next()??, parts.next()??, parts.next()??);
     let light = 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.5;
-    Some(if light {
-        Appearance::Light
-    } else {
-        Appearance::Dark
-    })
+    Some(if light { Appearance::Light } else { Appearance::Dark })
 }
 
 /// One hex component of an X11 color, as a fraction of its own full scale.
@@ -414,10 +396,7 @@ pub struct Watch {
 
 impl Default for Watch {
     fn default() -> Watch {
-        Watch {
-            checked: Instant::now(),
-            stamp: omarchy::changed_at(),
-        }
+        Watch { checked: Instant::now(), stamp: omarchy::changed_at() }
     }
 }
 
@@ -518,9 +497,7 @@ pub fn diff_line_style(line: &str, current: bool) -> Style {
 
 /// Green + bold, or the theme's accent: focus accents (markers, labels).
 pub fn focus() -> Style {
-    palette()
-        .fg(|c| c.accent, Color::Green)
-        .add_modifier(Modifier::BOLD)
+    palette().fg(|c| c.accent, Color::Green).add_modifier(Modifier::BOLD)
 }
 
 pub fn hunk_marker() -> Style {
@@ -589,9 +566,7 @@ pub fn selection() -> Style {
     .add_modifier(Modifier::BOLD)
 }
 pub fn active_pr() -> Style {
-    palette()
-        .fg(|c| c.cyan, Color::Cyan)
-        .add_modifier(Modifier::BOLD)
+    palette().fg(|c| c.cyan, Color::Cyan).add_modifier(Modifier::BOLD)
 }
 pub fn title() -> Style {
     palette().fg(|c| c.yellow, Color::Yellow)
@@ -607,16 +582,12 @@ pub fn border_dim() -> Style {
     }
 }
 pub fn status() -> Style {
-    palette()
-        .fg(|c| c.yellow, Color::Yellow)
-        .add_modifier(Modifier::BOLD)
+    palette().fg(|c| c.yellow, Color::Yellow).add_modifier(Modifier::BOLD)
 }
 /// A hook run that failed: the border is the signal, since a run that passes
 /// takes its window away with it.
 pub fn hook_failed() -> Style {
-    palette()
-        .fg(|c| c.red, Color::Red)
-        .add_modifier(Modifier::BOLD)
+    palette().fg(|c| c.red, Color::Red).add_modifier(Modifier::BOLD)
 }
 
 pub fn keys() -> Style {
@@ -645,9 +616,7 @@ pub fn dim() -> Style {
 /// `DIM` and `BOLD` renders differently depending on the order the backend
 /// emits the two SGR codes, which changes with the redraw path.
 pub fn section_header() -> Style {
-    palette()
-        .fg(|c| c.dark_foreground, Color::Indexed(245))
-        .add_modifier(Modifier::BOLD)
+    palette().fg(|c| c.dark_foreground, Color::Indexed(245)).add_modifier(Modifier::BOLD)
 }
 
 /// Style for a markdown line kind (PR summary pane).
@@ -693,98 +662,41 @@ mod tests {
     fn the_answers_come_in_order() {
         let (dark, light) = (Some(Appearance::Dark), Some(Appearance::Light));
         // The env var wins over everything.
-        assert_eq!(
-            detect_appearance(light, dark, Some("15;0")),
-            Appearance::Light
-        );
-        assert_eq!(
-            detect_appearance(dark, light, Some("0;15")),
-            Appearance::Dark
-        );
+        assert_eq!(detect_appearance(light, dark, Some("15;0")), Appearance::Light);
+        assert_eq!(detect_appearance(dark, light, Some("0;15")), Appearance::Dark);
         // Then what the terminal answered.
-        assert_eq!(
-            detect_appearance(None, light, Some("15;0")),
-            Appearance::Light
-        );
-        assert_eq!(
-            detect_appearance(None, dark, Some("0;15")),
-            Appearance::Dark
-        );
+        assert_eq!(detect_appearance(None, light, Some("15;0")), Appearance::Light);
+        assert_eq!(detect_appearance(None, dark, Some("0;15")), Appearance::Dark);
         // Then COLORFGBG, then dark.
-        assert_eq!(
-            detect_appearance(None, None, Some("0;15")),
-            Appearance::Light
-        );
+        assert_eq!(detect_appearance(None, None, Some("0;15")), Appearance::Light);
         assert_eq!(detect_appearance(None, None, None), Appearance::Dark);
     }
 
     #[test]
     fn colorfgbg_reads_the_background_field() {
-        assert_eq!(
-            detect_appearance(None, None, Some("15;0")),
-            Appearance::Dark
-        );
-        assert_eq!(
-            detect_appearance(None, None, Some("15;8")),
-            Appearance::Dark
-        );
-        assert_eq!(
-            detect_appearance(None, None, Some("0;15")),
-            Appearance::Light
-        );
-        assert_eq!(
-            detect_appearance(None, None, Some("0;7")),
-            Appearance::Light
-        );
+        assert_eq!(detect_appearance(None, None, Some("15;0")), Appearance::Dark);
+        assert_eq!(detect_appearance(None, None, Some("15;8")), Appearance::Dark);
+        assert_eq!(detect_appearance(None, None, Some("0;15")), Appearance::Light);
+        assert_eq!(detect_appearance(None, None, Some("0;7")), Appearance::Light);
         // Some terminals write a third field between the two colors.
-        assert_eq!(
-            detect_appearance(None, None, Some("0;default;15")),
-            Appearance::Light
-        );
-        assert_eq!(
-            detect_appearance(None, None, Some("12;default;0")),
-            Appearance::Dark
-        );
+        assert_eq!(detect_appearance(None, None, Some("0;default;15")), Appearance::Light);
+        assert_eq!(detect_appearance(None, None, Some("12;default;0")), Appearance::Dark);
         // Anything unreadable falls back to dark.
         assert_eq!(detect_appearance(None, None, Some("")), Appearance::Dark);
-        assert_eq!(
-            detect_appearance(None, None, Some("0;12")),
-            Appearance::Dark
-        );
+        assert_eq!(detect_appearance(None, None, Some("0;12")), Appearance::Dark);
     }
 
     #[test]
     fn an_osc11_reply_gives_the_appearance() {
         // Both terminators, and components of any width.
-        assert_eq!(
-            parse_osc11("\x1b]11;rgb:ffff/ffff/ffff\x1b\\"),
-            Some(Appearance::Light)
-        );
-        assert_eq!(
-            parse_osc11("\x1b]11;rgb:0000/0000/0000\x07"),
-            Some(Appearance::Dark)
-        );
-        assert_eq!(
-            parse_osc11("\x1b]11;rgb:fa/f8/ef\x07"),
-            Some(Appearance::Light)
-        );
-        assert_eq!(
-            parse_osc11("\x1b]11;rgb:1d/1f/21\x1b\\"),
-            Some(Appearance::Dark)
-        );
-        assert_eq!(
-            parse_osc11("\x1b]11;rgb:f/f/f\x07"),
-            Some(Appearance::Light)
-        );
+        assert_eq!(parse_osc11("\x1b]11;rgb:ffff/ffff/ffff\x1b\\"), Some(Appearance::Light));
+        assert_eq!(parse_osc11("\x1b]11;rgb:0000/0000/0000\x07"), Some(Appearance::Dark));
+        assert_eq!(parse_osc11("\x1b]11;rgb:fa/f8/ef\x07"), Some(Appearance::Light));
+        assert_eq!(parse_osc11("\x1b]11;rgb:1d/1f/21\x1b\\"), Some(Appearance::Dark));
+        assert_eq!(parse_osc11("\x1b]11;rgb:f/f/f\x07"), Some(Appearance::Light));
         // Green carries most of the luminance.
-        assert_eq!(
-            parse_osc11("\x1b]11;rgb:0000/ffff/0000\x07"),
-            Some(Appearance::Light)
-        );
-        assert_eq!(
-            parse_osc11("\x1b]11;rgb:ffff/0000/0000\x07"),
-            Some(Appearance::Dark)
-        );
+        assert_eq!(parse_osc11("\x1b]11;rgb:0000/ffff/0000\x07"), Some(Appearance::Light));
+        assert_eq!(parse_osc11("\x1b]11;rgb:ffff/0000/0000\x07"), Some(Appearance::Dark));
     }
 
     #[test]
@@ -825,23 +737,16 @@ mod tests {
             let c = Colors::from_toml(text).unwrap();
             let p = Palette::themed(c.clone(), None);
             for band in [p.add_bg, p.del_bg] {
-                let Color::Rgb(r, g, b) = band else {
-                    panic!("a themed band is rgb")
-                };
+                let Color::Rgb(r, g, b) = band else { panic!("a themed band is rgb") };
                 assert!(contrast(c.foreground, (r, g, b)) >= TINT_FLOOR);
             }
             for band in [p.add_bg_current, p.del_bg_current] {
-                let Color::Rgb(r, g, b) = band else {
-                    panic!("a themed band is rgb")
-                };
+                let Color::Rgb(r, g, b) = band else { panic!("a themed band is rgb") };
                 assert!(contrast(c.foreground, (r, g, b)) >= CURRENT_FLOOR);
             }
             assert_ne!(p.add_bg, p.add_bg_current);
             assert_ne!(p.del_bg, p.del_bg_current);
-            assert_ne!(
-                p.add_bg, p.add_bg_seen,
-                "a seen line reads apart from a new one"
-            );
+            assert_ne!(p.add_bg, p.add_bg_seen, "a seen line reads apart from a new one");
             assert_ne!(p.del_bg, p.del_bg_seen);
         }
     }
@@ -852,15 +757,9 @@ mod tests {
         let c = Colors::from_toml(LATTE).unwrap();
         assert_eq!(p.token(Token::Str).fg, Some(rgb(c.green)));
         assert_eq!(p.token(Token::Keyword).fg, Some(rgb(c.magenta)));
-        assert!(p
-            .token(Token::Keyword)
-            .add_modifier
-            .contains(Modifier::BOLD));
+        assert!(p.token(Token::Keyword).add_modifier.contains(Modifier::BOLD));
         assert_eq!(p.token(Token::Comment).fg, Some(rgb(c.dark_foreground)));
-        assert!(p
-            .token(Token::Comment)
-            .add_modifier
-            .contains(Modifier::ITALIC));
+        assert!(p.token(Token::Comment).add_modifier.contains(Modifier::ITALIC));
         assert_eq!(p.token(Token::FunctionDef).fg, Some(rgb(c.blue)));
         assert_eq!(p.token(Token::Type).fg, Some(rgb(c.yellow)));
         assert_eq!(p.token(Token::VariableBuiltin).fg, Some(rgb(c.red)));
@@ -881,10 +780,7 @@ mod tests {
             Token::Type,
             Token::Plain,
         ] {
-            assert!(!matches!(
-                p.token(token).fg,
-                Some(Color::Green) | Some(Color::Red)
-            ));
+            assert!(!matches!(p.token(token).fg, Some(Color::Green) | Some(Color::Red)));
         }
         assert_eq!(p.token(Token::Str).fg, Some(Color::Yellow));
         assert!(p.selected().add_modifier.contains(Modifier::REVERSED));
@@ -920,10 +816,7 @@ mod tests {
     #[test]
     fn the_watch_looks_once_a_second() {
         let start = Instant::now();
-        let mut watch = Watch {
-            checked: start,
-            stamp: Some(SystemTime::UNIX_EPOCH),
-        };
+        let mut watch = Watch { checked: start, stamp: Some(SystemTime::UNIX_EPOCH) };
         let later = |s: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(s);
 
         // Too soon to look, whatever the file says.
@@ -944,13 +837,7 @@ mod tests {
     fn current_hunk_bands_only_changed_lines() {
         // changed lines differ when current; context/header do not.
         assert_ne!(diff_line_style("+x", true), diff_line_style("+x", false));
-        assert_eq!(
-            diff_line_style(" ctx", true),
-            diff_line_style(" ctx", false)
-        );
-        assert_eq!(
-            diff_line_style("@@ x @@", true),
-            diff_line_style("@@ x @@", false)
-        );
+        assert_eq!(diff_line_style(" ctx", true), diff_line_style(" ctx", false));
+        assert_eq!(diff_line_style("@@ x @@", true), diff_line_style("@@ x @@", false));
     }
 }

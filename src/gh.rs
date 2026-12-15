@@ -42,18 +42,9 @@ pub fn sh_cwd(dir: &str, args: &[&str]) -> Result<String> {
     }
     let out = cmd.output()?;
     if !out.status.success() {
-        let err = String::from_utf8_lossy(if out.stderr.is_empty() {
-            &out.stdout
-        } else {
-            &out.stderr
-        });
+        let err = String::from_utf8_lossy(if out.stderr.is_empty() { &out.stdout } else { &out.stderr });
         let msg: String = err.trim().replace('\n', " | ").chars().take(400).collect();
-        return Err(anyhow!(
-            "{} {}: {}",
-            args[0],
-            args.get(1).unwrap_or(&""),
-            msg
-        ));
+        return Err(anyhow!("{} {}: {}", args[0], args.get(1).unwrap_or(&""), msg));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
@@ -69,24 +60,14 @@ pub fn auth_problem() -> Option<String> {
         Ok(o) if o.status.success() => return None,
         Ok(_) => {}
     }
-    let out = Command::new("gh")
-        .args(["api", "-i", "user"])
-        .output()
-        .ok()?;
+    let out = Command::new("gh").args(["api", "-i", "user"]).output().ok()?;
     let head = String::from_utf8_lossy(&out.stdout);
-    Some(
-        api_problem(&head)
-            .unwrap_or_else(|| "gh is not authenticated. Run `gh auth login` first.".into()),
-    )
+    Some(api_problem(&head).unwrap_or_else(|| "gh is not authenticated. Run `gh auth login` first.".into()))
 }
 
 /// Pure half of [`auth_problem`]: the verdict for one HTTP response head.
 pub fn api_problem(head: &str) -> Option<String> {
-    let status = head
-        .lines()
-        .next()
-        .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|c| c.parse::<u16>().ok())?;
+    let status = head.lines().next().and_then(|l| l.split_whitespace().nth(1)).and_then(|c| c.parse::<u16>().ok())?;
     let header = |name: &str| {
         head.lines()
             .find(|l| l.to_ascii_lowercase().starts_with(name))
@@ -119,12 +100,7 @@ pub fn gh_json(args: &[&str]) -> Result<Value> {
 /// Run a GraphQL query/mutation via `gh api graphql`, raising on a GraphQL
 /// `errors` payload so a rejected mutation surfaces instead of returning empty.
 pub fn gh_graphql(query: &str, vars: &[(&str, Var)]) -> Result<Value> {
-    let mut args: Vec<String> = vec![
-        "api".into(),
-        "graphql".into(),
-        "-f".into(),
-        format!("query={query}"),
-    ];
+    let mut args: Vec<String> = vec!["api".into(), "graphql".into(), "-f".into(), format!("query={query}")];
     for (k, v) in vars {
         match v {
             Var::Str(s) => {
@@ -149,17 +125,9 @@ pub fn gh_graphql(query: &str, vars: &[(&str, Var)]) -> Result<Value> {
         if !errs.is_empty() {
             let msgs: Vec<String> = errs
                 .iter()
-                .map(|e| {
-                    e.get("message")
-                        .and_then(|m| m.as_str())
-                        .unwrap_or("?")
-                        .to_string()
-                })
+                .map(|e| e.get("message").and_then(|m| m.as_str()).unwrap_or("?").to_string())
                 .collect();
-            return Err(anyhow!(
-                "graphql: {}",
-                msgs.join("; ").chars().take(400).collect::<String>()
-            ));
+            return Err(anyhow!("graphql: {}", msgs.join("; ").chars().take(400).collect::<String>()));
         }
     }
     Ok(data)
