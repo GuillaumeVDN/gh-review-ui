@@ -312,6 +312,14 @@ fn fingerprint(lines: &[String]) -> u64 {
     h.finish()
 }
 
+/// The key of a file view. It names the blobs the painter has, so their
+/// arrival starts a new paint.
+fn key_of(path: &str, lines: &[String], old: bool, new: bool) -> Key {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (fingerprint(lines), old, new).hash(&mut h);
+    (path.to_string(), h.finish())
+}
+
 /// Whether the diff's lines are the blobs' lines, so a row can take its colors
 /// from the file itself.
 fn sides_agree(lines: &[String], info: &[LineInfo], old: Option<&str>, new: Option<&str>) -> bool {
@@ -323,19 +331,30 @@ fn sides_agree(lines: &[String], info: &[LineInfo], old: Option<&str>, new: Opti
     for (i, line) in lines.iter().enumerate() {
         let Some(text) = content_of(line) else { continue };
         let Some(&(o, n)) = info.get(i) else { continue };
-        for (side, no) in [(&old, o), (&new, n)] {
+        // The new side paints a context row. Under `git diff -w` the row is
+        // the new side's text, and the old side can differ in whitespace.
+        let paints_old = n.is_none();
+        for (side, no, paints) in [(&old, o, paints_old), (&new, n, !paints_old)] {
             // A side with no blob says nothing; one that has it must match.
             let (Some(side), Some(no)) = (side, no) else { continue };
             let Some(held) = usize::try_from(no).ok().and_then(|no| side.get(no.checked_sub(1)?)) else {
                 return false;
             };
-            if *held != text {
+            let agrees = match paints {
+                true => *held == text,
+                false => without_spaces(held) == without_spaces(&text),
+            };
+            if !agrees {
                 return false;
             }
             seen = true;
         }
     }
     seen
+}
+
+fn without_spaces(text: &str) -> String {
+    text.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
 /// A file view: its path and the fingerprint of the diff it shows.
@@ -561,7 +580,9 @@ impl Highlighter {
         blobs: &Blobs,
         upto: usize,
     ) -> Painted {
-        let key = (path.to_string(), fingerprint(lines));
+        let (old, new) = crate::diff::blob_hashes(lines).unwrap_or_default();
+        let (old, new) = (blobs.get(&old).cloned(), blobs.get(&new).cloned());
+        let key = key_of(path, lines, old.is_some(), new.is_some());
         let upto = upto.min(lines.len());
         let mut front = self.front.borrow_mut();
         let held = front.rows.entry(key.clone()).or_default().len();
@@ -572,14 +593,13 @@ impl Highlighter {
         }
         drop(front);
         if wanted {
-            let (old, new) = crate::diff::blob_hashes(lines).unwrap_or_default();
             let request = Request {
                 key: key.clone(),
                 path: path.to_string(),
                 lines: Arc::new(lines.to_vec()),
                 info: Arc::new(info.cloned().unwrap_or_default()),
-                old: blobs.get(&old).cloned(),
-                new: blobs.get(&new).cloned(),
+                old,
+                new,
                 upto,
             };
             match &self.engine {
@@ -592,7 +612,11 @@ impl Highlighter {
                 }
             }
         }
-        Painted(self.front.borrow().rows.get(&key).cloned().unwrap_or_default())
+        let front = self.front.borrow();
+        let rows = front.rows.get(&key).filter(|rows| !rows.is_empty());
+        // The hunk colors stay on screen until the file colors replace them.
+        let rows = rows.or_else(|| front.rows.get(&key_of(path, lines, false, false)));
+        Painted(rows.cloned().unwrap_or_default())
     }
 
     /// Take in rows the painter finished. A result for a view that is gone, or
@@ -837,6 +861,18 @@ mod tests {
     }
 
     #[test]
+    fn blobs_that_arrive_late_color_the_hunk_again() {
+        let (files, infos) = crate::diff::parse_diff(DOCSTRING_DIFF);
+        let (lines, info) = (&files["m.py"], &infos["m.py"]);
+        let at = lines.iter().position(|l| l.contains("return 1")).unwrap();
+        let hl = Highlighter::default();
+        let early = hl.paint("m.py", lines, Some(info), &Blobs::new(), lines.len());
+        assert!(!held(early.row(at).unwrap(), Token::Comment).is_empty());
+        let late = hl.paint("m.py", lines, Some(info), &blobs_of(OLD_PY, NEW_PY), lines.len());
+        assert_eq!(role_of(late.row(at).unwrap(), "return"), Some(&Token::Keyword));
+    }
+
+    #[test]
     fn without_the_file_the_hunk_is_parsed_on_its_own() {
         // The closing quotes open a docstring of their own, and the rest of
         // the hunk falls inside it.
@@ -854,6 +890,16 @@ mod tests {
         let (_, _, out, at) = painted(blobs_of(&other, NEW_PY));
         let row = out.row(at).unwrap();
         assert!(!held(row, Token::Comment).is_empty(), "{row:?}");
+    }
+
+    #[test]
+    fn a_diff_without_whitespace_changes_reads_from_the_file() {
+        // `git diff -w` prints the new side of a context line, and the old
+        // side holds it with another indentation.
+        let old = OLD_PY.replace("    return 1", "  return 1");
+        let (_, _, out, at) = painted(blobs_of(&old, NEW_PY));
+        let row = out.row(at).unwrap();
+        assert_eq!(role_of(row, "return"), Some(&Token::Keyword), "{row:?}");
     }
 
     #[test]
@@ -915,7 +961,7 @@ mod tests {
         let (files, infos) = crate::diff::parse_diff(DOCSTRING_DIFF);
         let (lines, info) = (&files["m.py"], &infos["m.py"]);
         let (hl, _asks) = request_channel();
-        let key = ("m.py".to_string(), fingerprint(lines));
+        let key = key_of("m.py", lines, false, false);
         hl.paint("m.py", lines, Some(info), &Blobs::new(), 9);
 
         let row = |t: Token| vec![(t, "x".to_string())];
@@ -941,7 +987,7 @@ mod tests {
         let (files, infos) = crate::diff::parse_diff(DOCSTRING_DIFF);
         let (lines, info) = (&files["m.py"], &infos["m.py"]);
         let (hl, asks) = request_channel();
-        let key = ("m.py".to_string(), fingerprint(lines));
+        let key = key_of("m.py", lines, false, false);
         hl.paint("m.py", lines, Some(info), &Blobs::new(), 9);
 
         hl.reset();
