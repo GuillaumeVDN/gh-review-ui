@@ -82,7 +82,13 @@ pub fn open_pr_in_browser(owner: &str, name: &str, number: i64) {
 
 /// Open any URL in the desktop's browser. `gh` opens a PR of its own, and a
 /// review thread is a plain link it has no command for.
+///
+/// Only `https` links go through: the URL can come from the API, and
+/// `xdg-open` would also run a `file:` link or read a leading `-` as an option.
 pub fn open_url(url: &str) {
+    if !url.starts_with("https://") {
+        return;
+    }
     let _ = Command::new("xdg-open")
         .arg(url)
         .stdin(Stdio::null())
@@ -123,6 +129,24 @@ fn base64(bytes: &[u8]) -> String {
             } else {
                 out.push('=');
             }
+        }
+    }
+    out
+}
+
+/// The github.com page of a branch. A branch name can hold `#`, `?` or `%`,
+/// which would cut the link short if they were not encoded.
+pub fn github_tree_url(owner: &str, name: &str, branch: &str) -> String {
+    format!("https://github.com/{}/{}/tree/{}", url_encode(owner), url_encode(name), url_encode(branch))
+}
+
+fn url_encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
         }
     }
     out
@@ -188,12 +212,14 @@ pub fn send_review_to_claude(st: &mut State, prompt: &str) -> Result<&'static st
         let fp = file.display().to_string();
         let instruction =
             format!("Lis {fp} et traite tous les commentaires de revue qu'il décrit.");
-        let script = format!(
-            "{focus}; sleep 0.2; wtype {q}; wtype -k Return",
-            focus = hypr_focus_sh(&format!("title:^{REVIEW_TITLE}$")),
-            q = shell_single_quote(&instruction),
-        );
-        spawn_bash(&script, "");
+        // The sleep lets the focus land before the keys go out, and it must
+        // not block the UI thread.
+        std::thread::spawn(move || {
+            hypr_focus(&format!("title:^{REVIEW_TITLE}$"));
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            run_quiet(Command::new("wtype").arg("--").arg(&instruction));
+            run_quiet(Command::new("wtype").args(["-k", "Return"]));
+        });
         return Ok("the review's Claude window");
     }
 
@@ -239,18 +265,8 @@ fn telemetry_env_sh(st: &State) -> &'static str {
     }
 }
 
-/// Wrap `s` in single quotes for a bash command (handling embedded quotes).
-fn shell_single_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
-
-fn spawn_bash(script: &str, cwd: &str) {
-    let mut c = Command::new("/usr/bin/bash");
-    c.arg("-c").arg(script);
-    if !cwd.is_empty() {
-        c.current_dir(cwd);
-    }
-    let _ = c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+fn run_quiet(cmd: &mut Command) {
+    let _ = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
 }
 
 /// A stable per-checkout id (…/worktrees/owner__repo/pr-N → owner__repo__pr-N,
@@ -290,8 +306,12 @@ pub fn socket_exists(sock: &str) -> bool {
 
 /// Ask a per-worktree Neovim to quit (closes its Ghostty window).
 pub fn close_worktree_editor(sock: &str) {
-    let script = format!("nvim --server {sock} --remote-send \"<C-\\><C-N>:qa!<CR>\"");
-    spawn_bash(&script, "");
+    let _ = Command::new("nvim")
+        .args(["--server", sock, "--remote-send", "<C-\\><C-N>:qa!<CR>"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
 }
 
 /// Bring our own window forward.
@@ -344,16 +364,6 @@ fn parse_ppid(stat: &str) -> Option<u32> {
     rest.split_whitespace().nth(1)?.parse().ok()
 }
 
-
-/// The shell form of a focus, for the scripts that run one alongside other
-/// commands. Same two shapes as [`hypr_dispatch`], chained so the old one runs
-/// only when the new one is rejected.
-fn hypr_focus_sh(selector: &str) -> String {
-    format!(
-        "hyprctl dispatch 'hl.dsp.focus({{window = \"{selector}\"}})' \
-         || hyprctl dispatch focuswindow '{selector}'"
-    )
-}
 
 /// Run a Hyprland dispatcher, in the shape the running compositor understands.
 ///
@@ -421,13 +431,8 @@ pub fn open_in_dedicated_editor(st: &mut State, root: &str, abs_path: &str, line
     let title = format!("ghr:{id}");
     st.worktree_editors.entry(sock.clone()).or_insert(false);
     if nvim_server_alive(&sock) {
-        // Already open: jump to the file/line and focus its window.
-        let ex_path = abs_path.replace(' ', "\\ ");
-        let script = format!(
-            "nvim --server {sock} --remote-send \"<C-\\><C-N>:edit +{line} {ex_path}<CR>\" ; {focus}",
-            focus = hypr_focus_sh(&format!("title:{title}"))
-        );
-        spawn_bash(&script, root);
+        run_quiet(Command::new("nvim").args(remote_edit_args(&sock, abs_path, line)));
+        hypr_focus(&format!("title:{title}"));
         return;
     }
     // First open for this checkout: make sure the TUI window forms a group so the
@@ -457,12 +462,29 @@ pub fn open_in_dedicated_editor(st: &mut State, root: &str, abs_path: &str, line
                pcall(vim.cmd,'normal! zz') \
              end, 150)"
         ))
+        .arg("--")
         .arg(abs_path)
         .current_dir(root)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn();
+}
+
+/// The `nvim` arguments that make the server at `sock` open `path` at `line`.
+///
+/// The path comes from a PR, so it never becomes part of a command line or of
+/// keys sent to Neovim, where `|`, `<CR>` or a newline would chain a `:!cmd`.
+/// It travels as a string of `\x` byte escapes, which hold no character that
+/// Vim can read as syntax, and `fnameescape()` protects it from `:edit`.
+fn remote_edit_args(sock: &str, path: &str, line: i64) -> Vec<String> {
+    let expr = format!("execute(['stopinsert', 'edit +{line} ' .. fnameescape({})])", vim_bytes_literal(path));
+    vec!["--server".into(), sock.into(), "--remote-expr".into(), expr]
+}
+
+fn vim_bytes_literal(s: &str) -> String {
+    let escaped: String = s.bytes().map(|b| format!("\\x{b:02x}")).collect();
+    format!("\"{escaped}\"")
 }
 
 fn git_head(dir: &str) -> Option<String> {
@@ -558,17 +580,6 @@ pub fn open_current_in_editor(st: &mut State, top: bool) {
 mod tests {
     use super::*;
 
-    /// A process name can contain spaces and parentheses, so the fields cannot
-    /// be counted from the left.
-    /// The Lua form runs first and the old string is chained behind it, so a
-    /// machine on either Hyprland gets its focus.
-    #[test]
-    fn the_shell_focus_carries_both_shapes() {
-        let sh = hypr_focus_sh("title:^ghr:x$");
-        assert!(sh.contains(r#"hl.dsp.focus({window = "title:^ghr:x$"})"#), "{sh}");
-        assert!(sh.contains("|| hyprctl dispatch focuswindow 'title:^ghr:x$'"), "{sh}");
-    }
-
     #[test]
     fn the_parent_pid_survives_an_awkward_process_name() {
         assert_eq!(parse_ppid("42 (bash) S 7 42 42 0 -1 4194304"), Some(7));
@@ -589,12 +600,84 @@ mod tests {
         assert_eq!(base64(b"M"), "TQ==");
     }
 
+    const HOSTILE: &[&str] = &[
+        "a$(touch x).rs",
+        "a`touch x`.rs",
+        "a\"b.rs",
+        "a'b.rs",
+        "a|!touch x",
+        "a<CR>:!touch x<CR>.rs",
+        "a\n:!touch x\n.rs",
+        "-x.rs",
+        "+x.rs",
+        "a %#.rs",
+    ];
+
+    /// Only `\x` escapes reach Neovim, so nothing in a name is read as syntax.
     #[test]
-    fn shell_quote_wraps_and_escapes() {
-        assert_eq!(shell_single_quote("abc"), "'abc'");
-        assert_eq!(shell_single_quote("a b"), "'a b'");
-        // An embedded single quote is closed, escaped, reopened.
-        assert_eq!(shell_single_quote("a'b"), "'a'\\''b'");
+    fn a_hostile_path_leaves_no_raw_byte_in_the_expression() {
+        for name in HOSTILE {
+            let path = format!("/r/{name}");
+            let args = remote_edit_args("/tmp/s.sock", &path, 7);
+            assert_eq!(args[..3], ["--server", "/tmp/s.sock", "--remote-expr"]);
+            let literal = vim_bytes_literal(&path);
+            assert_eq!(args[3], format!("execute(['stopinsert', 'edit +7 ' .. fnameescape({literal})])"));
+            let inner = &literal[1..literal.len() - 1];
+            assert!(inner.chars().all(|c| c == '\\' || c == 'x' || c.is_ascii_hexdigit()), "{inner}");
+            assert_eq!(inner.len(), path.len() * 4);
+        }
+    }
+
+    /// A real Neovim opens each hostile name as a file, and runs nothing.
+    #[test]
+    fn neovim_opens_hostile_paths_and_runs_nothing() {
+        if Command::new("nvim").arg("--version").output().is_err() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("ghr-hostile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("nvim.sock").display().to_string();
+        let mut server = Command::new("nvim")
+            .args(["--headless", "--clean", "--listen", &sock])
+            .current_dir(&dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        for _ in 0..100 {
+            if nvim_server_alive(&sock) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        for name in HOSTILE {
+            let path = dir.join(name).display().to_string();
+            std::fs::write(&path, "1\n2\n3\n").unwrap();
+            let out = Command::new("nvim").args(remote_edit_args(&sock, &path, 2)).current_dir(&dir).output().unwrap();
+            assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+            let ask = |expr: &str| {
+                let out = Command::new("nvim").args(["--server", &sock, "--remote-expr", expr]).output().unwrap();
+                String::from_utf8_lossy(&out.stdout).into_owned()
+            };
+            assert_eq!(ask("bufname()"), path, "{name}");
+            assert_eq!(ask("line('.')"), "2", "{name}");
+        }
+        let _ = Command::new("nvim").args(["--server", &sock, "--remote-send", "<C-\\><C-N>:qa!<CR>"]).status();
+        let _ = server.wait();
+        let ran = dir.join("x").exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!ran, "a hostile name ran a command");
+    }
+
+    #[test]
+    fn a_branch_url_encodes_what_would_cut_it_short() {
+        assert_eq!(github_tree_url("o", "r", "feat/a-b_c.d"), "https://github.com/o/r/tree/feat/a-b_c.d");
+        assert_eq!(
+            github_tree_url("o", "r", "a$(x)#?%`'\"|<\n"),
+            "https://github.com/o/r/tree/a%24%28x%29%23%3F%25%60%27%22%7C%3C%0A"
+        );
     }
 
     #[test]

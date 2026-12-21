@@ -820,7 +820,7 @@ fn open_pr_browser(st: &mut State) {
         _ => return,
     };
     if pr.is_branch() {
-        editor::open_url(&format!("https://github.com/{}/{}/tree/{}", st.repo_owner, st.repo_name, pr.head));
+        editor::open_url(&editor::github_tree_url(&st.repo_owner, &st.repo_name, &pr.head));
     } else {
         editor::open_pr_in_browser(&st.repo_owner, &st.repo_name, pr.number);
     }
