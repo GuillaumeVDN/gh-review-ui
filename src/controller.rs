@@ -1686,13 +1686,21 @@ fn apply_mark(st: &mut State, tx: &Sender<Job>) -> Option<bool> {
     match st.tree[st.file_idx].clone() {
         crate::models::TreeRow::File { index, .. } => {
             let path = st.files[index].path.clone();
-            let new_v = !st.files[index].viewed;
+            let new_v = !tree::is_done(st, index);
+            let github_v = mark_lines(st, &path, new_v);
+            save_seen(st);
+            if github_v == st.files[index].viewed {
+                st.status = format!(
+                    "{} the shown changes of {path} · the mechanical ones are left",
+                    if new_v { "Marked" } else { "Unmarked" }
+                );
+                return Some(new_v);
+            }
+            let new_v = github_v;
             // Optimistic: reflect it now so a following `z`/navigation sees it.
             st.files[index].viewed = new_v;
             st.viewed_by_path.insert(path.clone(), new_v);
             remember_mark(st, &path, new_v);
-            record_seen(st, &path, new_v);
-            save_seen(st);
             if !pr_has_path(st, &path) {
                 st.status = format!(
                     "{} {path}{}",
@@ -1711,17 +1719,28 @@ fn apply_mark(st: &mut State, tx: &Sender<Job>) -> Option<bool> {
             if idxs.is_empty() {
                 return None;
             }
-            let all_v = idxs.iter().all(|&i| st.files[i].viewed);
-            let new_v = !all_v;
-            let paths: Vec<String> = idxs
-                .iter()
-                .filter(|&&i| st.files[i].viewed != new_v)
-                .map(|&i| st.files[i].path.clone())
-                .collect();
-            if paths.is_empty() {
+            let all_done = idxs.iter().all(|&i| tree::is_done(st, i));
+            let target = !all_done;
+            let flips: Vec<usize> = idxs.into_iter().filter(|&i| tree::is_done(st, i) != target).collect();
+            if flips.is_empty() {
                 return None;
             }
-            // Optimistic update for the whole batch.
+            let mut paths: Vec<String> = Vec::new();
+            for i in flips {
+                let path = st.files[i].path.clone();
+                if mark_lines(st, &path, target) != st.files[i].viewed {
+                    paths.push(path);
+                }
+            }
+            save_seen(st);
+            if paths.is_empty() {
+                let verb = if target { "Marked" } else { "Unmarked" };
+                st.status = format!("{verb} the shown changes in {path}/ · the mechanical ones are left");
+                return Some(target);
+            }
+            // Every file left in `paths` turns to the same state: a full mark
+            // when the target is viewed, an unmark otherwise.
+            let new_v = target;
             for f in st.files.iter_mut() {
                 if paths.contains(&f.path) {
                     f.viewed = new_v;
@@ -1730,9 +1749,7 @@ fn apply_mark(st: &mut State, tx: &Sender<Job>) -> Option<bool> {
             for p in &paths {
                 st.viewed_by_path.insert(p.clone(), new_v);
                 remember_mark(st, p, new_v);
-                record_seen(st, p, new_v);
             }
-            save_seen(st);
             // One rejected path fails the batch it is in, so the folder's local
             // files never reach GitHub at all.
             let (on_pr, local_only): (Vec<String>, Vec<String>) =
@@ -1766,6 +1783,31 @@ fn revert_viewed(st: &mut State, paths: &[String], target: bool) {
         remember_mark(st, &p, !target);
         st.viewed_by_path.insert(p, !target);
     }
+}
+
+/// Mark or unmark the changed lines the pane shows, and return the viewed
+/// state GitHub should hold. With the mechanical changes hidden, a mark
+/// covers the shown lines alone, and GitHub learns of it once every line of
+/// the file is seen.
+fn mark_lines(st: &mut State, path: &str, done: bool) -> bool {
+    if !st.hide_mechanical {
+        record_seen(st, path, done);
+        return done;
+    }
+    let shown: Vec<u64> = st.line_keys.get(path).map(|k| k.iter().flatten().copied().collect()).unwrap_or_default();
+    let seen = st.seen_lines.entry(path.to_string()).or_default();
+    if done {
+        seen.extend(shown);
+    } else {
+        shown.iter().for_each(|k| {
+            seen.remove(k);
+        });
+    }
+    if seen.is_empty() {
+        st.seen_lines.remove(path);
+    }
+    st.partial_paths = crate::seen::partial(&st.full_line_keys, &st.seen_lines);
+    done && tree::all_seen(st, path, &st.full_line_keys)
 }
 
 /// A mark adds the lines on screen to the ones seen before, because a diff of
@@ -2672,6 +2714,32 @@ mod tests {
 
         record_seen(&mut st, "a.rs", false);
         assert!(st.seen_lines.is_empty(), "an unmark asks for the whole file again");
+        assert!(st.partial_paths.is_empty());
+    }
+
+    /// With the mechanical changes hidden, a mark covers the shown lines. The
+    /// file reads done in that view and partly seen in the full one, and
+    /// GitHub hears of it only once the mechanical lines are marked too.
+    #[test]
+    fn a_mark_with_the_mechanical_changes_hidden_leaves_them_unseen() {
+        let mut st = State::default();
+        let raw = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n\
+                   @@ -1,12 +1,12 @@\n-use x;\n+use y;\n c1\n c2\n c3\n c4\n c5\n c6\n c7\n c8\n-old\n+new\n c9\n";
+        let (d, i) = crate::diff::parse_diff(raw);
+        let key = crate::mechanical::key("a.rs", &d["a.rs"]);
+        st.mechanical.insert(key, vec![true, false]);
+        st.hide_mechanical = true;
+        st.files = vec![FileEntry { path: "a.rs".into(), viewed: false }];
+        set_diff(&mut st, d, i);
+
+        assert!(!mark_lines(&mut st, "a.rs", true), "GitHub is not told yet");
+        assert!(tree::is_done(&st, 0));
+        assert!(st.partial_paths.contains("a.rs"));
+
+        st.hide_mechanical = false;
+        show_diff(&mut st);
+        assert!(!tree::is_done(&st, 0), "the full view still has the mechanical lines");
+        assert!(mark_lines(&mut st, "a.rs", true));
         assert!(st.partial_paths.is_empty());
     }
 

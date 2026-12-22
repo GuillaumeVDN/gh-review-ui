@@ -37,6 +37,21 @@ pub fn is_test_path(path: &str) -> bool {
         || path.split('/').any(|part| part == "__tests__" || part == "__snapshots__")
 }
 
+/// Whether the file needs nothing more in the current view: viewed on the PR,
+/// or every changed line the pane shows already seen.
+pub fn is_done(st: &State, index: usize) -> bool {
+    let f = &st.files[index];
+    f.viewed || (st.hide_mechanical && all_seen(st, &f.path, &st.line_keys))
+}
+
+/// True when `keys` has changed lines for `path` and all of them are seen.
+pub fn all_seen(st: &State, path: &str, keys: &HashMap<String, Vec<Option<u64>>>) -> bool {
+    let Some(keys) = keys.get(path) else { return false };
+    let seen = st.seen_lines.get(path);
+    let mut keys = keys.iter().flatten().peekable();
+    keys.peek().is_some() && keys.all(|k| seen.is_some_and(|s| s.contains(k)))
+}
+
 pub fn is_hidden(st: &State, path: &str) -> bool {
     (st.hide_tests && is_test_path(path)) || (st.hide_mechanical && st.mechanical_only.contains(path))
 }
@@ -145,7 +160,7 @@ pub fn fold_viewed_dirs(st: &mut State) -> usize {
     }
     let mut folded = 0;
     for (path, idxs) in dirs {
-        let all_viewed = !idxs.is_empty() && idxs.iter().all(|&i| st.files[i].viewed);
+        let all_viewed = !idxs.is_empty() && idxs.iter().all(|&i| is_done(st, i));
         if !all_viewed {
             st.collapsed_dirs.remove(&path);
         } else if st.collapsed_dirs.insert(path) {
@@ -221,7 +236,7 @@ pub fn edit_files_under_dir(st: &State, dir_path: &str) -> Vec<usize> {
 /// Tree index of the first unviewed file, if any.
 pub fn first_unviewed_index(st: &State) -> Option<usize> {
     st.tree.iter().position(|row| match row {
-        TreeRow::File { index, .. } => !st.files[*index].viewed,
+        TreeRow::File { index, .. } => !is_done(st, *index),
         _ => false,
     })
 }
@@ -231,7 +246,7 @@ pub fn first_unviewed_in_dir(st: &State, dir_path: &str) -> Option<usize> {
     let prefix = format!("{dir_path}/");
     st.tree.iter().position(|row| match row {
         TreeRow::File { index, .. } => {
-            !st.files[*index].viewed && st.files[*index].path.starts_with(&prefix)
+            !is_done(st, *index) && st.files[*index].path.starts_with(&prefix)
         }
         _ => false,
     })
@@ -245,7 +260,7 @@ pub fn first_unviewed_in_dir(st: &State, dir_path: &str) -> Option<usize> {
 /// With no anchor, returns the first unviewed file (the last one for `-1`).
 pub fn next_unviewed_index(st: &State, anchor: Option<usize>, direction: i64) -> Option<usize> {
     let paths: Vec<String> = st.files.iter().map(|f| f.path.clone()).collect();
-    let done: Vec<bool> = st.files.iter().map(|f| f.viewed).collect();
+    let done: Vec<bool> = (0..st.files.len()).map(|i| is_done(st, i)).collect();
     next_pending_index(&st.tree, &paths, &done, anchor, direction)
 }
 
