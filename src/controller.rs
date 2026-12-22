@@ -27,11 +27,11 @@ fn set_diff(
     diff: std::collections::HashMap<String, Vec<String>>,
     info: std::collections::HashMap<String, Vec<crate::models::LineInfo>>,
 ) {
-    st.hunks_by_file = diff.iter().map(|(p, l)| (p.clone(), compute_hunks(l))).collect();
-    st.line_keys = diff.iter().map(|(p, l)| (p.clone(), crate::seen::line_keys(l))).collect();
-    st.partial_paths = crate::seen::partial(&st.line_keys, &st.seen_lines);
-    st.diff_by_file = diff;
-    st.info_by_file = info;
+    st.full_line_keys = diff.iter().map(|(p, l)| (p.clone(), crate::seen::line_keys(l))).collect();
+    st.partial_paths = crate::seen::partial(&st.full_line_keys, &st.seen_lines);
+    st.full_diff_by_file = diff;
+    st.full_info_by_file = info;
+    show_diff(st);
     st.diff_scroll = 0;
     st.diff_hunk_idx = 0;
     st.diff_stop_idx = 0;
@@ -41,6 +41,110 @@ fn set_diff(
     st.last_comment = None; // line indices don't survive a new diff
     st.blobs.clear();
     st.highlight.reset();
+}
+
+/// Derive the diff the pane shows from the full one, without the mechanical
+/// blocks when they are hidden.
+fn show_diff(st: &mut State) {
+    let mut diff = st.full_diff_by_file.clone();
+    let mut info = st.full_info_by_file.clone();
+    st.mechanical_only.clear();
+    if st.hide_mechanical {
+        for (path, lines) in diff.iter_mut() {
+            let Some(verdict) = st.mechanical.get(&crate::mechanical::key(path, lines)) else { continue };
+            if crate::mechanical::all_mechanical(verdict) {
+                st.mechanical_only.insert(path.clone());
+            }
+            let rows = info.entry(path.clone()).or_default();
+            (*lines, *rows) = crate::mechanical::filter(lines, rows, verdict);
+        }
+    }
+    st.hunks_by_file = diff.iter().map(|(p, l)| (p.clone(), compute_hunks(l))).collect();
+    st.line_keys = diff.iter().map(|(p, l)| (p.clone(), crate::seen::line_keys(l))).collect();
+    st.diff_by_file = diff;
+    st.info_by_file = info;
+}
+
+/// Ask Claude about the files of the review diff that have no verdict yet.
+fn request_mechanical(st: &mut State, tx: &Sender<Job>) {
+    if !st.hide_mechanical {
+        return;
+    }
+    let mut files = Vec::new();
+    let mut loaded = false;
+    for (path, lines) in &st.full_diff_by_file {
+        if compute_hunks(lines).is_empty() {
+            continue;
+        }
+        let key = crate::mechanical::key(path, lines);
+        if st.mechanical.contains_key(&key) || st.mechanical_inflight.contains(&key) {
+            continue;
+        }
+        match crate::mechanical::load_cached(key) {
+            Some(verdict) => {
+                st.mechanical.insert(key, verdict);
+                loaded = true;
+            }
+            None => files.push(crate::mechanical::FileDiff { key, path: path.clone(), lines: lines.clone() }),
+        }
+    }
+    if loaded {
+        show_diff(st);
+    }
+    if files.is_empty() {
+        return;
+    }
+    st.mechanical_inflight.extend(files.iter().map(|f| f.key));
+    submit(st, tx, Job::ClassifyMechanical { files });
+}
+
+/// Run `change` on the review panes and keep the cursor on the same file. The
+/// position in the diff resets when the file left the tree or its diff changed.
+fn keep_file_selected(st: &mut State, change: impl FnOnce(&mut State)) {
+    let file_at = |tree: &[TreeRow], idx: usize| match tree.get(idx) {
+        Some(TreeRow::File { index, .. }) => Some(*index),
+        _ => None,
+    };
+    let file = file_at(&st.tree, st.file_idx);
+    let edit = file_at(&st.edit_tree, st.edit_idx);
+    let path = diff_path(st);
+    let shown = path.as_ref().and_then(|p| st.diff_by_file.get(p)).cloned();
+    change(st);
+    let row_of = |tree: &[TreeRow], target: Option<usize>| {
+        tree.iter()
+            .position(|row| matches!(row, TreeRow::File { index, .. } if Some(*index) == target))
+    };
+    let mut file_lost = false;
+    match row_of(&st.tree, file) {
+        Some(ti) => st.file_idx = ti,
+        None => file_lost = file.is_some(),
+    }
+    match row_of(&st.edit_tree, edit) {
+        Some(ti) => st.edit_idx = ti,
+        None => file_lost |= edit.is_some(),
+    }
+    let changed = path.as_ref().and_then(|p| st.diff_by_file.get(p)) != shown.as_ref();
+    if file_lost || changed {
+        st.diff_scroll = 0;
+        st.diff_hunk_idx = 0;
+        st.diff_stop_idx = 0;
+        st.diff_reveal_pending = true;
+    }
+}
+
+/// `M` in the [3] pane: hide or show the mechanical changes of the review diff.
+pub fn toggle_hide_mechanical(st: &mut State, tx: &Sender<Job>) {
+    st.hide_mechanical = !st.hide_mechanical;
+    request_mechanical(st, tx);
+    keep_file_selected(st, |st| {
+        show_diff(st);
+        tree::rebuild(st);
+    });
+    st.status = match (st.hide_mechanical, st.mechanical_inflight.is_empty()) {
+        (false, _) => "Mechanical changes shown.".into(),
+        (true, true) => "Mechanical changes hidden.".into(),
+        (true, false) => format!("Asking Claude about {} file(s)…", st.mechanical_inflight.len()),
+    };
 }
 
 /// Ask for the file contents the diff names, so every hunk is colored against
@@ -378,6 +482,7 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
                     st.commit_idx = 0;
                     st.commit_offset = 0;
                     set_diff(st, diff, info);
+                    request_mechanical(st, tx);
                     viewed_from_seen(st);
                     // A file marked viewed elsewhere, or before this store
                     // existed, has no lines on record yet.
@@ -420,6 +525,26 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
             st.blobs.extend(blobs);
         }
         Msg::Painted(painting) => st.highlight.absorb(painting),
+        Msg::Mechanical { keys, verdicts, error } => {
+            for key in &keys {
+                st.mechanical_inflight.remove(key);
+            }
+            if st.mechanical_inflight.is_empty() {
+                st.busy.remove("mechanical");
+            }
+            st.mechanical.extend(verdicts);
+            if st.hide_mechanical {
+                keep_file_selected(st, |st| {
+                    show_diff(st);
+                    tree::rebuild(st);
+                });
+            }
+            st.status = match error {
+                Some(e) => format!("Mechanical changes: {e}"),
+                None if st.mechanical_inflight.is_empty() => "Mechanical changes sorted.".into(),
+                None => format!("Mechanical changes: {} file(s) to go…", st.mechanical_inflight.len()),
+            };
+        }
         Msg::CommitDiff { diff, info } => {
             let here = cur_file_path(st);
             st.busy.remove("commitdiff");
@@ -431,6 +556,7 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
                 .collect();
             st.pr_files = st.files.clone();
             set_diff(st, diff, info);
+            request_mechanical(st, tx);
             viewed_from_seen(st);
             request_blobs(st, tx);
             st.file_offset = 0;
@@ -1506,34 +1632,11 @@ pub fn toggle_collapse(st: &mut State, path: &str) {
 
 /// `T` in the [3] and [4] panes: one switch hides the test files from both trees.
 pub fn toggle_hide_tests(st: &mut State) {
-    let file_at = |tree: &[TreeRow], idx: usize| match tree.get(idx) {
-        Some(TreeRow::File { index, .. }) => Some(*index),
-        _ => None,
-    };
-    let file = file_at(&st.tree, st.file_idx);
-    let edit = file_at(&st.edit_tree, st.edit_idx);
-    st.hide_tests = !st.hide_tests;
-    tree::rebuild(st);
-    tree::rebuild_edits(st);
-    let row_of = |tree: &[TreeRow], target: Option<usize>| {
-        tree.iter()
-            .position(|row| matches!(row, TreeRow::File { index, .. } if Some(*index) == target))
-    };
-    let mut file_lost = false;
-    match row_of(&st.tree, file) {
-        Some(ti) => st.file_idx = ti,
-        None => file_lost = file.is_some(),
-    }
-    match row_of(&st.edit_tree, edit) {
-        Some(ti) => st.edit_idx = ti,
-        None => file_lost |= edit.is_some(),
-    }
-    if file_lost {
-        st.diff_scroll = 0;
-        st.diff_hunk_idx = 0;
-        st.diff_stop_idx = 0;
-        st.diff_reveal_pending = true;
-    }
+    keep_file_selected(st, |st| {
+        st.hide_tests = !st.hide_tests;
+        tree::rebuild(st);
+        tree::rebuild_edits(st);
+    });
     st.status = if st.hide_tests { "Test files hidden." } else { "Test files shown." }.into();
 }
 
@@ -1671,10 +1774,10 @@ fn revert_viewed(st: &mut State, paths: &[String], target: bool) {
 fn record_seen(st: &mut State, path: &str, viewed: bool) {
     if !viewed {
         st.seen_lines.remove(path);
-    } else if let Some(keys) = st.line_keys.get(path) {
+    } else if let Some(keys) = st.full_line_keys.get(path) {
         st.seen_lines.entry(path.to_string()).or_default().extend(keys.iter().flatten());
     }
-    st.partial_paths = crate::seen::partial(&st.line_keys, &st.seen_lines);
+    st.partial_paths = crate::seen::partial(&st.full_line_keys, &st.seen_lines);
 }
 
 /// A branch has no PR to hold its viewed marks, so a file counts as viewed
@@ -1684,7 +1787,7 @@ fn viewed_from_seen(st: &mut State) {
         return;
     }
     for f in st.files.iter_mut() {
-        let keys: Vec<u64> = st.line_keys.get(&f.path).map(|k| k.iter().flatten().copied().collect()).unwrap_or_default();
+        let keys: Vec<u64> = st.full_line_keys.get(&f.path).map(|k| k.iter().flatten().copied().collect()).unwrap_or_default();
         if keys.is_empty() {
             continue;
         }

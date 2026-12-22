@@ -21,6 +21,7 @@ pub mod editor;
 pub mod gh;
 pub mod ipc;
 pub mod markdown;
+pub mod mechanical;
 pub mod models;
 pub mod navigation;
 pub mod omarchy;

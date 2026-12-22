@@ -18,7 +18,7 @@ pub fn build_tree(files: &[FileEntry], collapsed: &HashSet<String>) -> Vec<TreeR
 /// Build the display rows for a bare list of paths; `TreeRow::File.index` refers
 /// to the position in `paths`. Shared by the Files and Pending-edits panes.
 pub fn build_tree_from_paths(paths: &[String], collapsed: &HashSet<String>) -> Vec<TreeRow> {
-    build_visible_tree(paths, collapsed, false)
+    build_visible_tree(paths, collapsed, |_| false)
 }
 
 /// Python tests are `tests_*.py`, `ecosystem_tests_*.py` or `test_*.py`, front-end tests are `*.test.*`,
@@ -38,13 +38,13 @@ pub fn is_test_path(path: &str) -> bool {
 }
 
 pub fn is_hidden(st: &State, path: &str) -> bool {
-    st.hide_tests && is_test_path(path)
+    (st.hide_tests && is_test_path(path)) || (st.hide_mechanical && st.mechanical_only.contains(path))
 }
 
-fn build_visible_tree(paths: &[String], collapsed: &HashSet<String>, hide_tests: bool) -> Vec<TreeRow> {
+fn build_visible_tree(paths: &[String], collapsed: &HashSet<String>, hidden: impl Fn(&str) -> bool) -> Vec<TreeRow> {
     let mut root = Node::Dir(HashMap::new());
     for (i, path) in paths.iter().enumerate() {
-        if hide_tests && is_test_path(path) {
+        if hidden(path) {
             continue;
         }
         let parts: Vec<&str> = path.split('/').collect();
@@ -104,7 +104,7 @@ fn walk(node: &Node, prefix: &str, depth: usize, collapsed: &HashSet<String>, ou
 
 pub fn rebuild(st: &mut State) {
     let paths: Vec<String> = st.files.iter().map(|f| f.path.clone()).collect();
-    st.tree = build_visible_tree(&paths, &st.collapsed_dirs, st.hide_tests);
+    st.tree = build_visible_tree(&paths, &st.collapsed_dirs, |p| is_hidden(st, p));
     if st.file_idx >= st.tree.len() {
         st.file_idx = st.tree.len().saturating_sub(1);
     }
@@ -113,7 +113,7 @@ pub fn rebuild(st: &mut State) {
 /// Rebuild the Pending-edits tree from the current `edit_files`.
 pub fn rebuild_edits(st: &mut State) {
     let paths: Vec<String> = st.edit_files.iter().map(|e| e.path.clone()).collect();
-    st.edit_tree = build_visible_tree(&paths, &st.edit_collapsed, st.hide_tests);
+    st.edit_tree = build_visible_tree(&paths, &st.edit_collapsed, |p| st.hide_tests && is_test_path(p));
     if st.edit_idx >= st.edit_tree.len() {
         st.edit_idx = st.edit_tree.len().saturating_sub(1);
     }

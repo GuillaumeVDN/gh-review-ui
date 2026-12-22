@@ -65,6 +65,9 @@ pub enum Job {
         viewed: Vec<String>,
     },
     CheckoutLocal { dir: String, owner: String, name: String, number: i64 },
+    /// Ask Claude which change blocks are mechanical. It runs on its own
+    /// threads, because a model call is slow and the other jobs must not wait.
+    ClassifyMechanical { files: Vec<crate::mechanical::FileDiff> },
     Quit,
 }
 
@@ -107,6 +110,9 @@ pub enum Msg {
     HookLine(String),
     /// The hooks rejected the commit; nothing was committed.
     HooksFailed { status: String },
+    /// Verdicts for some of the asked files. `keys` are the files this answer
+    /// closes, with or without a verdict.
+    Mechanical { keys: Vec<u64>, verdicts: crate::mechanical::Verdicts, error: Option<String> },
     /// Generic "job done" notice: clears `kind` from busy and shows `msg`.
     Done { kind: String, msg: String },
     Error { kind: String, msg: String },
@@ -131,6 +137,7 @@ pub fn job_tag(job: &Job) -> &'static str {
         Job::CommitEdits { .. } => "editcommit",
         Job::PushEdits { .. } => "editpush",
         Job::CheckoutLocal { .. } => "checkout",
+        Job::ClassifyMechanical { .. } => "mechanical",
         Job::Quit => "",
     }
 }
@@ -416,14 +423,38 @@ fn run(job: &Job, tx: &Sender<Msg>) -> anyhow::Result<Msg> {
             let msg = api::checkout_pr_local(dir, owner, name, *number)?;
             Msg::Done { kind: "checkout".into(), msg }
         }
-        Job::Quit => unreachable!(),
+        Job::ClassifyMechanical { .. } | Job::Quit => unreachable!(),
     })
+}
+
+fn classify_mechanical(files: Vec<crate::mechanical::FileDiff>, tx: &Sender<Msg>) {
+    let (batches, too_big) = crate::mechanical::batches(files);
+    if !too_big.is_empty() {
+        let keys = too_big.iter().map(|f| f.key).collect();
+        let verdicts = crate::mechanical::keep_whole(&too_big);
+        let _ = tx.send(Msg::Mechanical { keys, verdicts, error: None });
+    }
+    for batch in batches {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let keys = batch.iter().map(|f| f.key).collect();
+            let msg = match crate::mechanical::classify(&batch) {
+                Ok(verdicts) => Msg::Mechanical { keys, verdicts, error: None },
+                Err(e) => Msg::Mechanical { keys, verdicts: Default::default(), error: Some(format!("{e:#}")) },
+            };
+            let _ = tx.send(msg);
+        });
+    }
 }
 
 pub fn worker_loop(rx: Receiver<Job>, tx: Sender<Msg>) {
     while let Ok(job) = rx.recv() {
         if matches!(job, Job::Quit) {
             return;
+        }
+        if let Job::ClassifyMechanical { files } = job {
+            classify_mechanical(files, &tx);
+            continue;
         }
         let tag = job_tag(&job).to_string();
         match run(&job, &tx) {

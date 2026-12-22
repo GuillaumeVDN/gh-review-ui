@@ -401,6 +401,14 @@ pub struct State {
     pub collapsed_dirs: HashSet<String>,
     /// Hides the test files from the [3] and [4] trees.
     pub hide_tests: bool,
+    /// Hides the change blocks Claude calls mechanical from the review diff,
+    /// and the files that have nothing else.
+    pub hide_mechanical: bool,
+    /// Verdicts by [`crate::mechanical::key`], loaded or asked for this session.
+    pub mechanical: crate::mechanical::Verdicts,
+    pub mechanical_inflight: HashSet<u64>,
+    /// The review files whose blocks are all mechanical.
+    pub mechanical_only: HashSet<String>,
     pub tree: Vec<TreeRow>,
     pub file_idx: usize,
     pub file_offset: usize,
@@ -444,6 +452,11 @@ pub struct State {
     pub amended: bool,
     pub entered_group: bool,
 
+    /// The review diff as git gave it. `diff_by_file` is what the pane shows.
+    pub full_diff_by_file: DiffMap,
+    pub full_info_by_file: InfoMap,
+    /// The line keys of the full diff: a mark covers the hidden lines too.
+    pub full_line_keys: HashMap<String, Vec<Option<u64>>>,
     pub diff_by_file: DiffMap,
     pub info_by_file: InfoMap,
     /// Syntax colors of the diffs on screen, parsed once per file.

@@ -472,7 +472,7 @@ fn shortcuts_for(st: &State) -> String {
         Focus::Files => match focused_stop(st) {
             Some(Stop::Pending(_)) => format!("j/k: stop · J/K: row · Enter/e: edit comment · d: discard · c: comment · Space: viewed+next · s/W · {common}"),
             Some(Stop::Thread(_)) => format!("j/k: stop · J/K: row · Enter: answer · o: open in browser · c: comment · Space: viewed+next · s/W · {common}"),
-            _ => format!("j/k: block · J/K: row · Space: viewed+next · c: comment · a: ask Claude · e: editor · s: side by side · W: whitespace · z/Z: fold+next/prev · U: unfold all · T: hide tests · Alt+j/k: file · ←↑↓→: tree · {common}"),
+            _ => format!("j/k: block · J/K: row · Space: viewed+next · c: comment · a: ask Claude · e: editor · s: side by side · W: whitespace · z/Z: fold+next/prev · U: unfold all · T: hide tests · M: hide mechanical · Alt+j/k: file · ←↑↓→: tree · {common}"),
         },
         Focus::Edits => format!("j/k: block · J/K: row · Space: stage+next · d: revert block · X: revert file · c: commit+push · A: amend · W: no hooks · P: push · e: editor · s: side by side · z/Z: fold+next/prev · U: unfold all · T: hide tests · Alt+j/k: file · ←↑↓→: tree · {common}"),
     }
@@ -567,6 +567,10 @@ fn tests_hidden_note(st: &State) -> &'static str {
     if st.hide_tests { "  · tests hidden" } else { "" }
 }
 
+fn mechanical_hidden_note(st: &State) -> &'static str {
+    if st.hide_mechanical { "  · mechanical hidden" } else { "" }
+}
+
 fn render_files(f: &mut Frame, st: &mut State, area: Rect) {
     let mut title = "[3] Files".to_string();
     if let Some(pr) = &st.active_pr {
@@ -578,8 +582,9 @@ fn render_files(f: &mut Frame, st: &mut State, area: Rect) {
             title.push_str(&format!(" · {partial} partly"));
         }
         title.push_str(tests_hidden_note(st));
+        title.push_str(mechanical_hidden_note(st));
     }
-    let busy = st.busy.contains("active") || st.busy.contains("viewed");
+    let busy = st.busy.contains("active") || st.busy.contains("viewed") || st.busy.contains("mechanical");
     let b = block(&title, st.focus == Focus::Files, busy);
     let inner = b.inner(area);
     f.render_widget(b, area);
@@ -1322,9 +1327,10 @@ fn render_diff(f: &mut Frame, st: &mut State, area: Rect) {
         (Some(p), false) => {
             let threads = st.threads.iter().filter(|t| &t.path == p).count();
             format!(
-                "[0] Diff — {p}{}{}{}{}",
+                "[0] Diff — {p}{}{}{}{}{}",
                 if sbs { "  · old | new" } else { "" },
                 if st.ignore_whitespace { "  · whitespace hidden" } else { "" },
+                mechanical_hidden_note(st),
                 if has_overlay { "  · +local edits" } else { "" },
                 match threads {
                     0 => String::new(),
@@ -1334,7 +1340,7 @@ fn render_diff(f: &mut Frame, st: &mut State, area: Rect) {
         }
         (None, _) => "[0] Diff".to_string(),
     };
-    let b = block(&title, false, false);
+    let b = block(&title, false, st.busy.contains("mechanical"));
     let inner = b.inner(area);
     f.render_widget(b, area);
     if sbs && !(is_loading(st) && st.diff_by_file.is_empty()) {
