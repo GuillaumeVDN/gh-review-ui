@@ -142,7 +142,8 @@ fn is_loading(st: &State) -> bool {
 fn block(title: &str, focused: bool, busy: bool) -> Block<'static> {
     let bs = if focused { theme::border_focused() } else { theme::border_dim() };
     let ts = if focused { theme::border_focused() } else { theme::title() };
-    let label = format!(" {title}{} ", if busy { " ⏳" } else { "" });
+    // The pane can cut a long title, so the mark leads where it stays visible.
+    let label = format!(" {}{title} ", if busy { "⏳ " } else { "" });
     Block::default().borders(Borders::ALL).border_style(bs).title(Span::styled(label, ts))
 }
 
@@ -563,20 +564,28 @@ fn render_commits(f: &mut Frame, st: &mut State, area: Rect) {
     render_line_list(f, inner, &rows, sel_line, &mut st.commit_offset);
 }
 
-fn tests_hidden_note(st: &State) -> &'static str {
-    if st.hide_tests { "  · tests hidden" } else { "" }
-}
-
-fn mechanical_hidden_note(st: &State) -> &'static str {
-    if st.hide_mechanical { "  · mechanical hidden" } else { "" }
+/// The filters in force, short enough to survive a narrow pane.
+fn filters_note(st: &State, mechanical: bool) -> String {
+    let mut hidden = Vec::new();
+    if st.hide_tests {
+        hidden.push("−tests");
+    }
+    if mechanical && st.hide_mechanical {
+        hidden.push("−mech");
+    }
+    match hidden.is_empty() {
+        true => String::new(),
+        false => format!(" [{}]", hidden.join(" ")),
+    }
 }
 
 fn render_files(f: &mut Frame, st: &mut State, area: Rect) {
     let mut title = "[3] Files".to_string();
     if let Some(pr) = &st.active_pr {
+        let filters = filters_note(st, true);
         let shown: Vec<usize> = (0..st.files.len()).filter(|&i| !crate::tree::is_hidden(st, &st.files[i].path)).collect();
         let n = shown.iter().filter(|&&i| crate::tree::is_done(st, i)).count();
-        title = format!("[3] Files {}  {}/{} viewed", pr.label(), n, shown.len());
+        title = format!("[3] Files{filters} {}  {}/{} viewed", pr.label(), n, shown.len());
         let partial = shown
             .iter()
             .filter(|&&i| !crate::tree::is_done(st, i) && st.partial_paths.contains(&st.files[i].path))
@@ -584,8 +593,6 @@ fn render_files(f: &mut Frame, st: &mut State, area: Rect) {
         if partial > 0 {
             title.push_str(&format!(" · {partial} partly"));
         }
-        title.push_str(tests_hidden_note(st));
-        title.push_str(mechanical_hidden_note(st));
     }
     let busy = st.busy.contains("active") || st.busy.contains("viewed") || st.busy.contains("mechanical");
     let b = block(&title, st.focus == Focus::Files, busy);
@@ -637,9 +644,9 @@ fn render_edits(f: &mut Frame, st: &mut State, area: Rect) {
     let title = if st.edit_files.is_empty() {
         "[4] Pending edits".to_string()
     } else if staged > 0 {
-        format!("[4] Pending edits ({}·{staged}✔){}", shown.len(), tests_hidden_note(st))
+        format!("[4] Pending edits{} ({}·{staged}✔)", filters_note(st, false), shown.len())
     } else {
-        format!("[4] Pending edits ({}){}", shown.len(), tests_hidden_note(st))
+        format!("[4] Pending edits{} ({})", filters_note(st, false), shown.len())
     };
     let busy = st.busy.contains("edits") || st.busy.contains("editcommit");
     let b = block(&title, st.focus == Focus::Edits, busy);
@@ -1330,10 +1337,10 @@ fn render_diff(f: &mut Frame, st: &mut State, area: Rect) {
         (Some(p), false) => {
             let threads = st.threads.iter().filter(|t| &t.path == p).count();
             format!(
-                "[0] Diff — {p}{}{}{}{}{}",
+                "[0] Diff{} — {p}{}{}{}{}",
+                if st.hide_mechanical { " [−mech]" } else { "" },
                 if sbs { "  · old | new" } else { "" },
                 if st.ignore_whitespace { "  · whitespace hidden" } else { "" },
-                mechanical_hidden_note(st),
                 if has_overlay { "  · +local edits" } else { "" },
                 match threads {
                     0 => String::new(),

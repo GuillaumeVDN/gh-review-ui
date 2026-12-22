@@ -35,66 +35,131 @@ pub fn key(path: &str, lines: &[String]) -> u64 {
     crate::seen::fnv(&parts)
 }
 
-/// The diff without its mechanical blocks. Each block that stays keeps its
-/// context, under a new `@@` header. The info rows keep the real line
-/// numbers, so comments and highlighting still land on the right lines.
+/// The diff without its mechanical blocks. A mechanical block reads as its
+/// new side, as plain context, so the real changes keep their context. Each
+/// real block keeps [`CONTEXT`] lines around it, under a new `@@` header. The
+/// info rows keep the real line numbers, so comments and highlighting still
+/// land on the right lines.
 pub fn filter(lines: &[String], info: &[LineInfo], mechanical: &[bool]) -> (Vec<String>, Vec<LineInfo>) {
     let blocks = compute_hunks(lines);
     if blocks.len() != mechanical.len() || info.len() != lines.len() || !mechanical.contains(&true) {
         return (lines.to_vec(), info.to_vec());
     }
     let header_end = lines.iter().position(|l| l.starts_with("@@")).unwrap_or(lines.len());
-    let mut tops = vec![0; lines.len()];
-    let mut bottoms = vec![lines.len(); lines.len()];
-    for i in 1..lines.len() {
-        tops[i] = if lines[i].starts_with("@@") { i } else { tops[i - 1] };
+    let mut hidden = vec![false; lines.len()];
+    for (&(start, end), _) in blocks.iter().zip(mechanical).filter(|(_, &m)| m) {
+        hidden[start..end].iter_mut().for_each(|h| *h = true);
     }
-    for i in (0..lines.len().saturating_sub(1)).rev() {
-        bottoms[i] = if lines[i + 1].starts_with("@@") { i + 1 } else { bottoms[i + 1] };
+    let mut view: Vec<(String, LineInfo)> = Vec::new();
+    for i in header_end..lines.len() {
+        let line = &lines[i];
+        if !hidden[i] {
+            view.push((line.clone(), info[i]));
+        } else if crate::diff::is_add(line) {
+            view.push((format!(" {}", &line[1..]), (None, info[i].1)));
+        }
     }
-    let mut keep = vec![false; lines.len()];
-    for (&(start, end), _) in blocks.iter().zip(mechanical).filter(|(_, &m)| !m) {
-        let (top, bottom) = (tops[start], bottoms[start]);
-        let lo = start.saturating_sub(CONTEXT).max(top + 1);
-        let hi = (end + CONTEXT).min(bottom);
+    let is_header = |i: usize| view[i].0.starts_with("@@");
+    let is_change = |i: usize| crate::diff::is_add(&view[i].0) || crate::diff::is_del(&view[i].0);
+    let mut keep = vec![false; view.len()];
+    let mut i = 0;
+    while i < view.len() {
+        if !is_change(i) {
+            i += 1;
+            continue;
+        }
+        let mut end = i;
+        while end < view.len() && is_change(end) {
+            end += 1;
+        }
+        let mut lo = i;
+        while lo > 0 && i - lo < CONTEXT && !is_header(lo - 1) {
+            lo -= 1;
+        }
+        let mut hi = end;
+        while hi < view.len() && hi - end < CONTEXT && !is_header(hi) {
+            hi += 1;
+        }
         keep[lo..hi].iter_mut().for_each(|k| *k = true);
+        i = end;
     }
     let mut out_lines = lines[..header_end].to_vec();
     let mut out_info = info[..header_end].to_vec();
-    let mut i = header_end;
-    while i < lines.len() {
+    let mut top = 0;
+    let mut i = 0;
+    while i < view.len() {
+        if is_header(i) {
+            top = i;
+        }
         if !keep[i] {
             i += 1;
             continue;
         }
-        let top = tops[i];
         let mut end = i;
-        while end < lines.len() && keep[end] && !lines[end].starts_with("@@") {
+        while end < view.len() && keep[end] && !is_header(end) {
             end += 1;
         }
-        out_lines.push(segment_header(&lines[top], &info[top..i], &info[i..end]));
+        out_lines.push(segment_header(&view[top..end], i - top));
         out_info.push((None, None));
-        out_lines.extend_from_slice(&lines[i..end]);
-        out_info.extend_from_slice(&info[i..end]);
+        for (line, row) in &view[i..end] {
+            out_lines.push(line.clone());
+            out_info.push(*row);
+        }
         i = end;
     }
     (out_lines, out_info)
 }
 
-fn segment_header(section: &str, before: &[LineInfo], rows: &[LineInfo]) -> String {
-    let (old0, new0) = crate::diff::parse_hunk_header(section).unwrap_or((1, 1));
-    let last_before = |side: fn(&LineInfo) -> Option<i64>, start: i64| {
-        before.iter().rev().find_map(side).unwrap_or(start - 1)
-    };
-    let range = |side: fn(&LineInfo) -> Option<i64>, start: i64| {
-        let count = rows.iter().filter_map(side).count();
-        match rows.iter().find_map(side) {
+/// The header of the rows `section[start..]`, where `section[0]` is the
+/// original `@@` line. It names the nearest definition above the first
+/// change, or else the one git named.
+fn segment_header(section: &[(String, LineInfo)], start: usize) -> String {
+    let (old0, new0) = crate::diff::parse_hunk_header(&section[0].0).unwrap_or((1, 1));
+    let (before, rows) = (&section[1..start], &section[start..]);
+    let range = |side: fn(&LineInfo) -> Option<i64>, first_line: i64| {
+        let count = rows.iter().filter_map(|r| side(&r.1)).count();
+        match rows.iter().find_map(|r| side(&r.1)) {
             Some(first) => format!("{first},{count}"),
-            None => format!("{},0", last_before(side, start)),
+            None => format!("{},0", before.iter().rev().find_map(|r| side(&r.1)).unwrap_or(first_line - 1)),
         }
     };
-    format!("@@ -{} +{} @@", range(|r| r.0, old0), range(|r| r.1, new0))
+    let git_context = section[0].0.splitn(3, "@@").nth(2).map(str::trim).unwrap_or("");
+    let first_change = rows
+        .iter()
+        .position(|(l, _)| crate::diff::is_add(l) || crate::diff::is_del(l))
+        .unwrap_or(rows.len());
+    let context = section[1..start + first_change]
+        .iter()
+        .rev()
+        .map(|(line, _)| line.get(1..).unwrap_or("").trim())
+        .find(|code| DEFINITIONS.iter().any(|d| code.starts_with(d)))
+        .unwrap_or(git_context);
+    let header = format!("@@ -{} +{} @@", range(|r| r.0, old0), range(|r| r.1, new0));
+    if context.is_empty() {
+        header
+    } else {
+        format!("{header} {context}")
+    }
 }
+
+const DEFINITIONS: &[&str] = &[
+    "def ",
+    "async def ",
+    "class ",
+    "fn ",
+    "pub fn ",
+    "pub(crate) fn ",
+    "async fn ",
+    "pub async fn ",
+    "impl ",
+    "function ",
+    "async function ",
+    "export function ",
+    "export async function ",
+    "export default function ",
+    "export class ",
+    "export const ",
+];
 
 /// True when the verdict hides every change block of the file.
 pub fn all_mechanical(verdict: &[bool]) -> bool {
@@ -272,6 +337,20 @@ mod tests {
         let body: Vec<&str> = out.iter().skip(4).map(String::as_str).collect();
         assert_eq!(body, ["@@ -7,5 +7,5 @@", " c6", " c7", " c8", "-old", "+new", " c9"]);
         assert_eq!(out_info[out.iter().position(|l| l == "+new").unwrap()], (None, Some(10)));
+    }
+
+    #[test]
+    fn a_mechanical_block_next_to_a_real_one_reads_as_context() {
+        let raw = "diff --git a/f b/f\n--- a/f\n+++ b/f\n\
+            @@ -1,6 +1,6 @@ class A:\n def f():\n-    a = old_name()\n+    a = new_name()\n     b = 1\n-    c = 2\n+    c = 3\n     return c\n";
+        let (lines, info) = parse(raw);
+        let (out, out_info) = filter(&lines, &info, &[true, false]);
+        let body: Vec<&str> = out.iter().skip(3).map(String::as_str).collect();
+        assert_eq!(
+            body,
+            ["@@ -1,4 +1,5 @@ def f():", " def f():", "     a = new_name()", "     b = 1", "-    c = 2", "+    c = 3", "     return c"]
+        );
+        assert_eq!(out_info[5], (None, Some(2)), "the hidden change keeps its new line number");
     }
 
     #[test]
