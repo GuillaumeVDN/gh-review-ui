@@ -41,7 +41,7 @@ pub fn is_test_path(path: &str) -> bool {
 /// or every changed line the pane shows already seen.
 pub fn is_done(st: &State, index: usize) -> bool {
     let f = &st.files[index];
-    f.viewed || (st.hide_mechanical && all_seen(st, &f.path, &st.line_keys))
+    f.viewed || (st.mechanical_filter.is_on() && all_seen(st, &f.path, &st.line_keys))
 }
 
 /// True when `keys` has changed lines for `path` and all of them are seen.
@@ -53,7 +53,7 @@ pub fn all_seen(st: &State, path: &str, keys: &HashMap<String, Vec<Option<u64>>>
 }
 
 pub fn is_hidden(st: &State, path: &str) -> bool {
-    (st.hide_tests && is_test_path(path)) || (st.hide_mechanical && st.mechanical_only.contains(path))
+    (st.hide_tests && is_test_path(path)) || st.mechanical_hidden_files.contains(path)
 }
 
 fn build_visible_tree(paths: &[String], collapsed: &HashSet<String>, hidden: impl Fn(&str) -> bool) -> Vec<TreeRow> {

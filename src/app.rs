@@ -367,7 +367,7 @@ fn handle_pane_key(st: &mut State, tx: &mpsc::Sender<Job>, k: KeyEvent, area: Re
             KeyCode::Char('z') => controller::fold_viewed(st, 1),
             KeyCode::Char('Z') => controller::fold_viewed(st, -1),
             KeyCode::Char('T') => controller::toggle_hide_tests(st),
-            KeyCode::Char('M') => controller::toggle_hide_mechanical(st, tx),
+            KeyCode::Char('M') => controller::cycle_mechanical_filter(st, tx),
             KeyCode::Char('U') => {
                 st.collapsed_dirs.clear();
                 crate::tree::rebuild(st);

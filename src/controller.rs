@@ -6,7 +6,7 @@ use crate::api;
 use crate::diff::compute_hunks;
 use crate::editor;
 use crate::models::{
-    Category, CommitKind, ConfirmKind, FileEntry, Focus, Overlay, PendingComment, Pr, StageState,
+    Category, CommitKind, ConfirmKind, FileEntry, Focus, MechanicalFilter, Overlay, PendingComment, Pr, StageState,
     State, TreeRow, SUBMIT_CHOICES,
 };
 use crate::navigation::{
@@ -43,20 +43,21 @@ fn set_diff(
     st.highlight.reset();
 }
 
-/// Derive the diff the pane shows from the full one, without the mechanical
-/// blocks when they are hidden.
+/// Derive the diff the pane shows from the full one, through the mechanical
+/// filter.
 fn show_diff(st: &mut State) {
     let mut diff = st.full_diff_by_file.clone();
     let mut info = st.full_info_by_file.clone();
-    st.mechanical_only.clear();
-    if st.hide_mechanical {
+    st.mechanical_hidden_files.clear();
+    if st.mechanical_filter.is_on() {
         for (path, lines) in diff.iter_mut() {
             let Some(verdict) = st.mechanical.get(&crate::mechanical::key(path, lines)) else { continue };
-            if crate::mechanical::all_mechanical(verdict) {
-                st.mechanical_only.insert(path.clone());
+            let hide = st.mechanical_filter.hidden(verdict);
+            if crate::mechanical::hides_all(&hide) {
+                st.mechanical_hidden_files.insert(path.clone());
             }
             let rows = info.entry(path.clone()).or_default();
-            (*lines, *rows) = crate::mechanical::filter(lines, rows, verdict);
+            (*lines, *rows) = crate::mechanical::filter(lines, rows, &hide);
         }
     }
     st.hunks_by_file = diff.iter().map(|(p, l)| (p.clone(), compute_hunks(l))).collect();
@@ -67,7 +68,7 @@ fn show_diff(st: &mut State) {
 
 /// Ask Claude about the files of the review diff that have no verdict yet.
 fn request_mechanical(st: &mut State, tx: &Sender<Job>) {
-    if !st.hide_mechanical {
+    if !st.mechanical_filter.is_on() {
         return;
     }
     let mut files = Vec::new();
@@ -132,18 +133,20 @@ fn keep_file_selected(st: &mut State, change: impl FnOnce(&mut State)) {
     }
 }
 
-/// `M` in the [3] pane: hide or show the mechanical changes of the review diff.
-pub fn toggle_hide_mechanical(st: &mut State, tx: &Sender<Job>) {
-    st.hide_mechanical = !st.hide_mechanical;
+/// `M` in the [3] pane: show the real changes alone, then the mechanical
+/// changes alone, then everything.
+pub fn cycle_mechanical_filter(st: &mut State, tx: &Sender<Job>) {
+    st.mechanical_filter = st.mechanical_filter.next();
     request_mechanical(st, tx);
     keep_file_selected(st, |st| {
         show_diff(st);
         tree::rebuild(st);
     });
-    st.status = match (st.hide_mechanical, st.mechanical_inflight.is_empty()) {
-        (false, _) => "Mechanical changes shown.".into(),
-        (true, true) => "Mechanical changes hidden.".into(),
-        (true, false) => format!("Asking Claude about {} file(s)…", st.mechanical_inflight.len()),
+    st.status = match (st.mechanical_filter, st.mechanical_inflight.is_empty()) {
+        (MechanicalFilter::Off, _) => "All changes shown.".into(),
+        (_, false) => format!("Asking Claude about {} file(s)…", st.mechanical_inflight.len()),
+        (MechanicalFilter::Hide, true) => "Real changes alone: mechanical changes hidden.".into(),
+        (MechanicalFilter::Only, true) => "Mechanical changes alone: real changes hidden.".into(),
     };
 }
 
@@ -533,7 +536,7 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
                 st.busy.remove("mechanical");
             }
             st.mechanical.extend(verdicts);
-            if st.hide_mechanical {
+            if st.mechanical_filter.is_on() {
                 keep_file_selected(st, |st| {
                     show_diff(st);
                     tree::rebuild(st);
@@ -1786,11 +1789,11 @@ fn revert_viewed(st: &mut State, paths: &[String], target: bool) {
 }
 
 /// Mark or unmark the changed lines the pane shows, and return the viewed
-/// state GitHub should hold. With the mechanical changes hidden, a mark
-/// covers the shown lines alone, and GitHub learns of it once every line of
-/// the file is seen.
+/// state GitHub should hold. Under the mechanical filter, a mark covers the
+/// shown lines alone, and GitHub learns of it once every line of the file is
+/// seen.
 fn mark_lines(st: &mut State, path: &str, done: bool) -> bool {
-    if !st.hide_mechanical {
+    if !st.mechanical_filter.is_on() {
         record_seen(st, path, done);
         return done;
     }
@@ -2728,7 +2731,7 @@ mod tests {
         let (d, i) = crate::diff::parse_diff(raw);
         let key = crate::mechanical::key("a.rs", &d["a.rs"]);
         st.mechanical.insert(key, vec![true, false]);
-        st.hide_mechanical = true;
+        st.mechanical_filter = MechanicalFilter::Hide;
         st.files = vec![FileEntry { path: "a.rs".into(), viewed: false }];
         set_diff(&mut st, d, i);
 
@@ -2736,10 +2739,34 @@ mod tests {
         assert!(tree::is_done(&st, 0));
         assert!(st.partial_paths.contains("a.rs"));
 
-        st.hide_mechanical = false;
+        st.mechanical_filter = MechanicalFilter::Off;
         show_diff(&mut st);
         assert!(!tree::is_done(&st, 0), "the full view still has the mechanical lines");
         assert!(mark_lines(&mut st, "a.rs", true));
+        assert!(st.partial_paths.is_empty());
+    }
+
+    /// The real changes first, then the mechanical ones alone: the second
+    /// pass completes the file, and GitHub hears of it then.
+    #[test]
+    fn a_pass_on_each_side_of_the_mechanical_filter_marks_the_whole_file() {
+        let mut st = State::default();
+        let raw = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n\
+                   @@ -1,12 +1,12 @@\n-use x;\n+use y;\n c1\n c2\n c3\n c4\n c5\n c6\n c7\n c8\n-old\n+new\n c9\n";
+        let (d, i) = crate::diff::parse_diff(raw);
+        st.mechanical.insert(crate::mechanical::key("a.rs", &d["a.rs"]), vec![true, false]);
+        st.files = vec![FileEntry { path: "a.rs".into(), viewed: false }];
+        st.mechanical_filter = MechanicalFilter::Hide;
+        set_diff(&mut st, d, i);
+        assert!(!st.diff_by_file["a.rs"].contains(&"+use y;".to_string()));
+        assert!(!mark_lines(&mut st, "a.rs", true));
+
+        st.mechanical_filter = MechanicalFilter::Only;
+        show_diff(&mut st);
+        assert!(st.diff_by_file["a.rs"].contains(&"+use y;".to_string()));
+        assert!(!st.diff_by_file["a.rs"].contains(&"+new".to_string()));
+        assert!(!tree::is_done(&st, 0), "the mechanical lines are not seen yet");
+        assert!(mark_lines(&mut st, "a.rs", true), "the whole file is seen");
         assert!(st.partial_paths.is_empty());
     }
 

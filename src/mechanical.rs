@@ -35,19 +35,19 @@ pub fn key(path: &str, lines: &[String]) -> u64 {
     crate::seen::fnv(&parts)
 }
 
-/// The diff without its mechanical blocks. A mechanical block reads as its
-/// new side, as plain context, so the real changes keep their context. Each
-/// real block keeps [`CONTEXT`] lines around it, under a new `@@` header. The
-/// info rows keep the real line numbers, so comments and highlighting still
-/// land on the right lines.
-pub fn filter(lines: &[String], info: &[LineInfo], mechanical: &[bool]) -> (Vec<String>, Vec<LineInfo>) {
+/// The diff without the blocks `hide` flags. A hidden block reads as its new
+/// side, as plain context, so the shown blocks keep their context. Each shown
+/// block keeps [`CONTEXT`] lines around it, under a new `@@` header. The info
+/// rows keep the real line numbers, so comments and highlighting still land
+/// on the right lines.
+pub fn filter(lines: &[String], info: &[LineInfo], hide: &[bool]) -> (Vec<String>, Vec<LineInfo>) {
     let blocks = compute_hunks(lines);
-    if blocks.len() != mechanical.len() || info.len() != lines.len() || !mechanical.contains(&true) {
+    if blocks.len() != hide.len() || info.len() != lines.len() || !hide.contains(&true) {
         return (lines.to_vec(), info.to_vec());
     }
     let header_end = lines.iter().position(|l| l.starts_with("@@")).unwrap_or(lines.len());
     let mut hidden = vec![false; lines.len()];
-    for (&(start, end), _) in blocks.iter().zip(mechanical).filter(|(_, &m)| m) {
+    for (&(start, end), _) in blocks.iter().zip(hide).filter(|(_, &h)| h) {
         hidden[start..end].iter_mut().for_each(|h| *h = true);
     }
     let mut view: Vec<(String, LineInfo)> = Vec::new();
@@ -161,9 +161,8 @@ const DEFINITIONS: &[&str] = &[
     "export const ",
 ];
 
-/// True when the verdict hides every change block of the file.
-pub fn all_mechanical(verdict: &[bool]) -> bool {
-    !verdict.is_empty() && verdict.iter().all(|&m| m)
+pub fn hides_all(hide: &[bool]) -> bool {
+    !hide.is_empty() && hide.iter().all(|&h| h)
 }
 
 fn cache_path(key: u64) -> PathBuf {

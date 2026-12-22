@@ -352,6 +352,37 @@ pub struct CodeSelect {
     pub head: (u16, u16),
 }
 
+/// `M` cycles through these, in this order.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum MechanicalFilter {
+    #[default]
+    Off,
+    /// Show the real changes alone.
+    Hide,
+    /// Show the mechanical changes alone.
+    Only,
+}
+
+impl MechanicalFilter {
+    pub fn next(self) -> MechanicalFilter {
+        match self {
+            MechanicalFilter::Off => MechanicalFilter::Hide,
+            MechanicalFilter::Hide => MechanicalFilter::Only,
+            MechanicalFilter::Only => MechanicalFilter::Off,
+        }
+    }
+
+    pub fn is_on(self) -> bool {
+        self != MechanicalFilter::Off
+    }
+
+    /// The blocks to hide, from one flag per block that is true when the
+    /// block is mechanical.
+    pub fn hidden(self, verdict: &[bool]) -> Vec<bool> {
+        verdict.iter().map(|&m| self.is_on() && (m == (self == MechanicalFilter::Hide))).collect()
+    }
+}
+
 #[derive(Default)]
 pub struct State {
     pub repo_owner: String,
@@ -401,14 +432,13 @@ pub struct State {
     pub collapsed_dirs: HashSet<String>,
     /// Hides the test files from the [3] and [4] trees.
     pub hide_tests: bool,
-    /// Hides the change blocks Claude calls mechanical from the review diff,
-    /// and the files that have nothing else.
-    pub hide_mechanical: bool,
+    /// Which change blocks of the review diff show, by Claude's verdicts.
+    pub mechanical_filter: MechanicalFilter,
     /// Verdicts by [`crate::mechanical::key`], loaded or asked for this session.
     pub mechanical: crate::mechanical::Verdicts,
     pub mechanical_inflight: HashSet<u64>,
-    /// The review files whose blocks are all mechanical.
-    pub mechanical_only: HashSet<String>,
+    /// The review files the mechanical filter hides every block of.
+    pub mechanical_hidden_files: HashSet<String>,
     pub tree: Vec<TreeRow>,
     pub file_idx: usize,
     pub file_offset: usize,
