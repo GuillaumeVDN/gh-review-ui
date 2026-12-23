@@ -78,6 +78,18 @@ pub fn manager_listening(root: &str) -> bool {
     }
 }
 
+/// Exists beside the socket while the listener is a ticket or project
+/// manager. A manager runs outside the checkout, so the prompts name the
+/// worktree. The path is a contract with dashdoc-manager's `ipc.rs`.
+pub fn manager_marker_path(root: &str) -> PathBuf {
+    manager_socket_path(root).with_extension("manager")
+}
+
+/// Whether the chat listening on `root` is a manager's, outside the checkout.
+pub fn manager_outside(root: &str) -> bool {
+    manager_marker_path(root).exists()
+}
+
 /// Hand a prompt to the manager's chat, by the path of a file holding it.
 ///
 /// A path rather than the text: the protocol is line-based and a review's
@@ -361,6 +373,10 @@ mod tests {
             .to_string_lossy()
             .starts_with("/tmp/ddm-ipc-"));
         assert!(!manager_listening("/nonexistent/checkout-xyz"));
+        assert_eq!(
+            manager_marker_path("/x/wt"),
+            manager_socket_path("/x/wt").with_extension("manager")
+        );
     }
 
     /// A socket left by a crashed instance must not wedge every later start.

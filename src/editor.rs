@@ -173,6 +173,16 @@ fn window_exists(title: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// The worktree to name in a prompt when the chat that gets it is a
+/// manager's, which runs outside the checkout.
+pub fn manager_outside(st: &State) -> Option<String> {
+    [st.active_worktree.as_str(), st.repo_root.as_str()]
+        .into_iter()
+        .find(|root| !root.is_empty() && crate::ipc::manager_listening(root))
+        .filter(|root| crate::ipc::manager_outside(root))
+        .map(str::to_string)
+}
+
 /// Hand `prompt` to the chat of a dashdoc-manager card open on this checkout.
 ///
 /// A card open on this checkout means an agent is already working in it.

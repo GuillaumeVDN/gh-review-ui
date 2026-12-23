@@ -806,10 +806,15 @@ pub fn confirm_ask(st: &mut State) {
 
     let subject = review_subject(st);
     let file = path.as_deref().unwrap_or("?");
+    let place = match editor::manager_outside(st) {
+        Some(root) => format!("Son worktree est `{root}` : ouvre ce fichier là pour tout le contexte."),
+        None => "Tu tournes dans son worktree, tu peux donc ouvrir ce fichier pour tout le contexte."
+            .to_string(),
+    };
     let prompt = format!(
         "Je relis {subject} et j'ai une question sur une modification.\n\n\
          Fichier : {file}\n\
-         Tu tournes dans son worktree, tu peux donc ouvrir ce fichier pour tout le contexte.\n\n\
+         {place}\n\n\
          Le hunk de diff concerné :\n\
          ```diff\n{snippet}```\n\n\
          Ma question :\n{question}\n"
@@ -1572,8 +1577,12 @@ fn review_subject(st: &State) -> String {
 /// Claude to address in the checkout.
 fn build_review_prompt(st: &State, body: &str) -> String {
     let subject = review_subject(st);
+    let place = match editor::manager_outside(st) {
+        Some(root) => format!("Tu tournes hors de son checkout : travaille dans son worktree `{root}`."),
+        None => "Tu es dans son checkout.".to_string(),
+    };
     let mut s = format!(
-        "Je relis {subject}. Tu es dans son checkout. \
+        "Je relis {subject}. {place} \
          Traite ces commentaires de revue en modifiant le code, ou réponds à un commentaire quand \
          c'est une question plutôt qu'une demande claire de modification :\n\n"
     );
@@ -3595,6 +3604,27 @@ mod tests {
         assert!(p.contains("overall note"));
         assert!(p.contains("x.rs:10") && p.contains("fix this"));
         assert!(p.contains("y.rs:3-5") && p.contains("and that"));
+    }
+
+    /// A manager's chat runs outside the checkout, so the prompt names the
+    /// worktree instead.
+    #[test]
+    fn review_prompt_names_the_worktree_to_a_manager() {
+        let root = format!("/x/ghr-manager-{}/wt", std::process::id());
+        let socket = crate::ipc::manager_socket_path(&root);
+        let marker = crate::ipc::manager_marker_path(&root);
+        let _ = std::fs::remove_file(&socket);
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let mut st = State::default();
+        st.active_pr = Some(pr(7));
+        st.active_worktree = root.clone();
+        assert!(build_review_prompt(&st, "").contains("Tu es dans son checkout."));
+        std::fs::write(&marker, "").unwrap();
+        let p = build_review_prompt(&st, "");
+        let _ = std::fs::remove_file(&marker);
+        let _ = std::fs::remove_file(&socket);
+        assert!(p.contains(&format!("travaille dans son worktree `{root}`")), "{p}");
+        assert!(!p.contains("Tu es dans son checkout"), "{p}");
     }
 
     /// The prompt shows the commented lines and a few around them, never the
