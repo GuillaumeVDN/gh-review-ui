@@ -299,6 +299,8 @@ pub enum ConfirmKind {
     /// Push a branch whose history was rewritten, which the remote will only
     /// take as a force.
     ForcePush,
+    /// Reset the worktree to the remote head, dropping local commits and edits.
+    ResetHead,
     /// Throw away one hunk of a local diff.
     ///
     /// The patch is built when the question is asked rather than when it is

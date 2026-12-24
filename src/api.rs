@@ -1031,6 +1031,42 @@ pub fn push_edits(wt: &str, remote: &str, branch: &str, force: bool) -> Result<S
     Ok(format!("Pushed to {branch}{}", if force { " (forced after an amend)" } else { "" }))
 }
 
+/// The remote ref that holds the head of the review: the PR's pull ref, which
+/// exists for a fork PR too, or the branch itself.
+pub fn head_ref(number: i64, branch: &str, is_branch: bool) -> String {
+    if is_branch { format!("refs/heads/{branch}") } else { format!("refs/pull/{number}/head") }
+}
+
+/// Fetch `src` from `remote` into the worktree and return the sha it points at.
+fn fetch_head(wt: &str, remote: &str, src: &str) -> Result<String> {
+    sh(&["git", "-C", wt, "fetch", remote, src])?;
+    Ok(sh(&["git", "-C", wt, "rev-parse", "FETCH_HEAD"])?.trim().to_string())
+}
+
+/// Fast-forward the worktree to the remote head. A diverged branch is refused,
+/// so a pull never leaves the worktree in the middle of a merge or a rebase.
+pub fn pull_head(wt: &str, remote: &str, src: &str) -> Result<String> {
+    let sha = fetch_head(wt, remote, src)?;
+    let before = sh(&["git", "-C", wt, "rev-parse", "HEAD"])?.trim().to_string();
+    if before == sha {
+        return Ok("Already up to date".into());
+    }
+    sh(&["git", "-C", wt, "merge", "--ff-only", "--no-edit", &sha])
+        .map_err(|e| anyhow!("cannot fast-forward (local commits or conflicting edits?): {e}"))?;
+    let n = sh(&["git", "-C", wt, "rev-list", "--count", &format!("{before}..{sha}")])
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    Ok(format!("Pulled {n} commit(s)"))
+}
+
+/// Point the worktree at the remote head and drop every local commit and
+/// tracked edit. Untracked files stay.
+pub fn reset_head(wt: &str, remote: &str, src: &str) -> Result<String> {
+    let sha = fetch_head(wt, remote, src)?;
+    sh(&["git", "-C", wt, "reset", "--hard", &sha])?;
+    Ok(format!("Reset to the remote head {}", &sha[..sha.len().min(8)]))
+}
+
 /// Check out PR `number` into the local dev checkout `dir` (e.g. ~/Projects/<repo>),
 /// but only if its working tree is clean. Uses `gh pr checkout` so the branch is
 /// created/updated to the PR head.

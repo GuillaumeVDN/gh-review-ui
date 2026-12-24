@@ -730,6 +730,12 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
         Msg::Done { kind, msg } => {
             st.busy.remove(&kind);
             st.status = msg;
+            if kind == "editsync" {
+                // A reset matches the remote, so nothing is rewritten any more.
+                st.amended = false;
+                reload_edits(st, tx);
+                reload_active(st, tx);
+            }
             if kind == "editpush" {
                 // The remote now has the rewritten history.
                 st.amended = false;
@@ -2163,6 +2169,7 @@ pub fn confirm_action(st: &mut State, tx: &Sender<Job>) {
             submit(st, tx, Job::DiscardEdit { wt, path, added });
         }
         ConfirmKind::ForcePush => submit_push(st, tx, true),
+        ConfirmKind::ResetHead => submit_sync(st, tx, true),
         ConfirmKind::RevertHunk { path, patch, staged } => {
             let wt = st.active_worktree.clone();
             if wt.is_empty() {
@@ -2252,6 +2259,49 @@ pub fn push_edits(st: &mut State, tx: &Sender<Job>) {
         return;
     }
     submit_push(st, tx, false);
+}
+
+/// Fast-forward the worktree to the remote head of the PR (`p`).
+pub fn pull_head(st: &mut State, tx: &Sender<Job>) {
+    submit_sync(st, tx, false);
+}
+
+/// Ask before the worktree is reset to the remote head of the PR (`H`).
+pub fn begin_reset_head(st: &mut State) {
+    let Some(pr) = st.active_pr.as_ref() else { return };
+    if st.active_worktree.is_empty() {
+        return;
+    }
+    st.overlay = Overlay::Confirm {
+        prompt: format!(
+            "Reset {} to the remote head? Local commits and edits are lost.  (y/n)",
+            pr.label()
+        ),
+        kind: ConfirmKind::ResetHead,
+    };
+}
+
+fn submit_sync(st: &mut State, tx: &Sender<Job>, hard: bool) {
+    if st.busy.contains("editsync") || st.active_worktree.is_empty() {
+        return;
+    }
+    let Some(pr) = st.active_pr.clone() else { return };
+    if pr.is_branch() && pr.head.is_empty() {
+        return;
+    }
+    st.status = format!("{} {}…", if hard { "Resetting" } else { "Pulling" }, pr.label());
+    submit(
+        st,
+        tx,
+        Job::SyncHead {
+            wt: st.active_worktree.clone(),
+            repo_root: st.repo_root.clone(),
+            owner: st.repo_owner.clone(),
+            name: st.repo_name.clone(),
+            src: crate::api::head_ref(pr.number, &pr.head, pr.is_branch()),
+            hard,
+        },
+    );
 }
 
 /// Send the push, forced or not. Split out so the confirmation path and the

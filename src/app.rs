@@ -277,6 +277,8 @@ fn handle_key(st: &mut State, tx: &mpsc::Sender<Job>, k: KeyEvent, area: Rect) {
         KeyCode::Char('D') => controller::deep_review(st),
         KeyCode::Char('w') => controller::open_terminal(st),
         KeyCode::Char('L') => controller::test_locally(st),
+        KeyCode::Char('p') => controller::pull_head(st, tx),
+        KeyCode::Char('H') if st.focus != Focus::Pending => controller::begin_reset_head(st),
         _ => handle_pane_key(st, tx, k, area),
     }
 }

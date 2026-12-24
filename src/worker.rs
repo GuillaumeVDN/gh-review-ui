@@ -64,6 +64,9 @@ pub enum Job {
         force: bool,
         viewed: Vec<String>,
     },
+    /// Bring the worktree to the remote head: a fast-forward, or with `hard` a
+    /// reset that drops the local commits and edits.
+    SyncHead { wt: String, repo_root: String, owner: String, name: String, src: String, hard: bool },
     CheckoutLocal { dir: String, owner: String, name: String, number: i64 },
     /// Ask Claude which change blocks are mechanical. It runs on its own
     /// threads, because a model call is slow and the other jobs must not wait.
@@ -136,6 +139,7 @@ pub fn job_tag(job: &Job) -> &'static str {
         Job::RevertHunk { .. } => "edits",
         Job::CommitEdits { .. } => "editcommit",
         Job::PushEdits { .. } => "editpush",
+        Job::SyncHead { .. } => "editsync",
         Job::CheckoutLocal { .. } => "checkout",
         Job::ClassifyMechanical { .. } => "mechanical",
         Job::Quit => "",
@@ -418,6 +422,11 @@ fn run(job: &Job, tx: &Sender<Msg>) -> anyhow::Result<Msg> {
                 }
             }
             Msg::Done { kind: "editpush".into(), msg }
+        }
+        Job::SyncHead { wt, repo_root, owner, name, src, hard } => {
+            let remote = api::base_remote(repo_root, owner, name);
+            let msg = if *hard { api::reset_head(wt, &remote, src)? } else { api::pull_head(wt, &remote, src)? };
+            Msg::Done { kind: "editsync".into(), msg }
         }
         Job::CheckoutLocal { dir, owner, name, number } => {
             let msg = api::checkout_pr_local(dir, owner, name, *number)?;

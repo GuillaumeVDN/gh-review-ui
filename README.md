@@ -72,6 +72,11 @@ Global:
 - `L` — test locally: Claude serves the PR worktree with `./dd.py up`, cleans and seeds its
   database for the use case, and opens the right page in the browser. The prompt goes to the
   manager's chat when a card is open on this checkout, else to Claude in a new terminal.
+- `p` — pull: fast-forward the PR worktree to the remote head of the PR. A
+  diverged branch is refused.
+- `H` — reset the PR worktree to the remote head of the PR, after a
+  confirmation. Local commits and tracked edits are lost, untracked files stay.
+  In the Pending comments pane, `H` opens the archive.
 - `w` — open a terminal in the PR worktree, as a tab beside the TUI
 - `Shift+J` / `Shift+K` — in the Files and Pending edits panes, move to the next /
   previous row of the tree, file or folder. In the PRs pane, scroll the PR summary one line. Elsewhere,
