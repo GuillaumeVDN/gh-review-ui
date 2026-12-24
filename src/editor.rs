@@ -250,8 +250,8 @@ fn claude_processes() -> Vec<(u32, Vec<u32>)> {
         .collect()
 }
 
-/// Paste `prompt` into a Claude of our window group and send it. Returns
-/// whether there was one to paste into.
+/// Paste `prompt` into a Claude of our window group, unsent, so it can be
+/// edited first. Returns whether there was one to paste into.
 pub fn send_to_group_claude(prompt: &str) -> bool {
     if !has_cmd("wtype") || !has_cmd("wl-copy") {
         return false;
@@ -261,7 +261,7 @@ pub fn send_to_group_claude(prompt: &str) -> bool {
     true
 }
 
-/// Focus `selector`, paste `text` through the clipboard, and press Enter.
+/// Focus `selector` and paste `text` through the clipboard.
 ///
 /// Typed keys would send each line on its own, since Enter submits in Claude.
 /// A paste arrives whole. The clipboard gets its text back afterwards.
@@ -274,8 +274,6 @@ fn paste_into(selector: String, text: String) {
         hypr_focus(&selector);
         std::thread::sleep(std::time::Duration::from_millis(200));
         run_quiet(Command::new("wtype").args(["-M", "ctrl", "-M", "shift", "v", "-m", "shift", "-m", "ctrl"]));
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        run_quiet(Command::new("wtype").args(["-k", "Return"]));
         if let Some(saved) = saved {
             std::thread::sleep(std::time::Duration::from_millis(200));
             copy_to_clipboard(&String::from_utf8_lossy(&saved.stdout));
