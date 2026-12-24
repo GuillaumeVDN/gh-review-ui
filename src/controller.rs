@@ -836,16 +836,9 @@ pub fn confirm_ask(st: &mut State) {
             return;
         }
     }
-    match editor::send_to_group_claude(&prompt, "ask-latest.txt", editor::ASK_INSTRUCTION) {
-        Ok(true) => {
-            st.status = "Sent the question to the Claude of this window group.".into();
-            return;
-        }
-        Ok(false) => {}
-        Err(e) => {
-            st.status = format!("Failed to send to Claude: {e}");
-            return;
-        }
+    if editor::send_to_group_claude(&prompt) {
+        st.status = "Sent the question to the Claude of this window group.".into();
+        return;
     }
     let cwd = if st.active_worktree.is_empty() { st.repo_root.clone() } else { st.active_worktree.clone() };
     match editor::ask_claude(st, &prompt, &cwd) {
@@ -1417,22 +1410,7 @@ fn clear_pending_comments(st: &mut State, tx: &Sender<Job>) {
     }
     let Some(pr) = st.active_pr.clone() else { return };
     let (owner, name, login) = (st.repo_owner.clone(), st.repo_name.clone(), st.viewer.clone());
-    for c in comments {
-        if c.comment_id.is_empty() {
-            continue;
-        }
-        submit(
-            st,
-            tx,
-            Job::DiscardPending {
-                owner: owner.clone(),
-                name: name.clone(),
-                number: pr.number,
-                login: login.clone(),
-                comment_id: c.comment_id,
-            },
-        );
-    }
+    submit(st, tx, Job::DiscardSent { owner, name, number: pr.number, login, comments });
 }
 
 /// Delete the comment currently open in the Edit modal (Ctrl+D).

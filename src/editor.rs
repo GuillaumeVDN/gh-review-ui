@@ -154,10 +154,6 @@ fn url_encode(s: &str) -> String {
 
 const REVIEW_TITLE: &str = "ghr-review-claude";
 
-const REVIEW_INSTRUCTION: &str = "Lis {file} et traite tous les commentaires de revue qu'il décrit.";
-
-pub const ASK_INSTRUCTION: &str = "Lis {file} et réponds à la question qu'il contient.";
-
 fn has_cmd(cmd: &str) -> bool {
     Command::new("sh")
         .arg("-c")
@@ -254,31 +250,36 @@ fn claude_processes() -> Vec<(u32, Vec<u32>)> {
         .collect()
 }
 
-/// Type an instruction that points at `prompt` into a Claude of our window
-/// group. Returns whether there was one to type into.
-pub fn send_to_group_claude(prompt: &str, file_name: &str, instruction: &str) -> Result<bool, String> {
-    if !has_cmd("wtype") {
-        return Ok(false);
+/// Paste `prompt` into a Claude of our window group and send it. Returns
+/// whether there was one to paste into.
+pub fn send_to_group_claude(prompt: &str) -> bool {
+    if !has_cmd("wtype") || !has_cmd("wl-copy") {
+        return false;
     }
-    let Some(claude) = group_claude() else { return Ok(false) };
-    let dir = cache_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let file = dir.join(file_name);
-    std::fs::write(&file, prompt).map_err(|e| e.to_string())?;
-    let text = instruction.replace("{file}", &file.display().to_string());
-    type_into(format!("address:{}", claude.address), text);
-    Ok(true)
+    let Some(claude) = group_claude() else { return false };
+    paste_into(format!("address:{}", claude.address), prompt.to_string());
+    true
 }
 
-/// Focus `selector` and type `text` then Enter into it.
-fn type_into(selector: String, text: String) {
-    // The sleep lets the focus land before the keys go out, and it must not
-    // block the UI thread.
+/// Focus `selector`, paste `text` through the clipboard, and press Enter.
+///
+/// Typed keys would send each line on its own, since Enter submits in Claude.
+/// A paste arrives whole. The clipboard gets its text back afterwards.
+fn paste_into(selector: String, text: String) {
+    // The sleeps let the focus and the paste land, and they must not block
+    // the UI thread.
     std::thread::spawn(move || {
+        let saved = Command::new("wl-paste").arg("--no-newline").output().ok().filter(|o| o.status.success());
+        copy_to_clipboard(&text);
         hypr_focus(&selector);
         std::thread::sleep(std::time::Duration::from_millis(200));
-        run_quiet(Command::new("wtype").arg("--").arg(&text));
+        run_quiet(Command::new("wtype").args(["-M", "ctrl", "-M", "shift", "v", "-m", "shift", "-m", "ctrl"]));
+        std::thread::sleep(std::time::Duration::from_millis(300));
         run_quiet(Command::new("wtype").args(["-k", "Return"]));
+        if let Some(saved) = saved {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            copy_to_clipboard(&String::from_utf8_lossy(&saved.stdout));
+        }
     });
 }
 
@@ -303,8 +304,8 @@ pub fn send_to_manager(st: &State, prompt: &str, file_name: &str) -> Result<bool
 ///
 /// In order: a dashdoc-manager with this card open already has a Claude in its
 /// chat pane, so the prompt goes there; then a Claude in another window of our
-/// Hyprland group; then a review-Claude window of our own,
-/// focused and driven through `wtype`; then a fresh window seeded with the
+/// Hyprland group; then a review-Claude window of our own;
+/// both get the prompt pasted through `wtype`; then a fresh window seeded with the
 /// prompt (worktree PR: grouped beside the TUI; local PR: workspace 4).
 pub fn send_review_to_claude(st: &mut State, prompt: &str) -> Result<&'static str, String> {
     let cwd = if st.active_worktree.is_empty() { st.repo_root.clone() } else { st.active_worktree.clone() };
@@ -315,16 +316,12 @@ pub fn send_review_to_claude(st: &mut State, prompt: &str) -> Result<&'static st
         return Ok("the manager's chat");
     }
 
-    if send_to_group_claude(prompt, "review-latest.txt", REVIEW_INSTRUCTION)? {
+    if send_to_group_claude(prompt) {
         return Ok("the Claude of this window group");
     }
 
-    // Reuse a running review window if we can drive the keyboard.
-    if window_exists(REVIEW_TITLE) && has_cmd("wtype") {
-        let file = dir.join("review-latest.txt");
-        std::fs::write(&file, prompt).map_err(|e| e.to_string())?;
-        let instruction = REVIEW_INSTRUCTION.replace("{file}", &file.display().to_string());
-        type_into(format!("title:^{REVIEW_TITLE}$"), instruction);
+    if window_exists(REVIEW_TITLE) && has_cmd("wtype") && has_cmd("wl-copy") {
+        paste_into(format!("title:^{REVIEW_TITLE}$"), prompt.to_string());
         return Ok("the review's Claude window");
     }
 
