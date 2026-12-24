@@ -33,6 +33,10 @@ pub enum Job {
     LoadPrDetails(i64),
     AddPending { owner: String, name: String, number: i64, login: String, pr_id: String, comment: PendingComment },
     DiscardPending { owner: String, name: String, number: i64, login: String, comment_id: String },
+    /// Delete `comments` from the pending review. A comment can still lack its
+    /// id when its add is in flight, so the worker matches it by its content
+    /// once the adds before it are done.
+    DiscardSent { owner: String, name: String, number: i64, login: String, comments: Vec<PendingComment> },
     EditPending { owner: String, name: String, number: i64, login: String, comment_id: String, body: String },
     /// Put archived comments back on the pending review.
     RestorePending { owner: String, name: String, number: i64, login: String, pr_id: String, comments: Vec<PendingComment> },
@@ -133,6 +137,7 @@ pub fn job_tag(job: &Job) -> &'static str {
         Job::MarkViewed { .. } | Job::MarkViewedBulk { .. } => "viewed",
         Job::LoadPrDetails(_) => "details",
         Job::AddPending { .. } | Job::DiscardPending { .. } | Job::EditPending { .. } => "pending",
+        Job::DiscardSent { .. } => "pending",
         Job::RestorePending { .. } => "pending",
         Job::SubmitReview { .. } | Job::PostLocalReview { .. } => "review",
         Job::LoadEdits { .. } | Job::DiscardEdit { .. } | Job::Stage { .. } => "edits",
@@ -284,6 +289,18 @@ fn run(job: &Job, tx: &Sender<Msg>) -> anyhow::Result<Msg> {
             }
             let pending = api::load_pending_comments(owner, name, *number, login)?;
             Msg::PendingList { pending, status: "Discarded pending comment".into() }
+        }
+        Job::DiscardSent { owner, name, number, login, comments } => {
+            let same = |a: &PendingComment, b: &PendingComment| {
+                (!a.comment_id.is_empty() && a.comment_id == b.comment_id)
+                    || (a.path == b.path && a.line == b.line && a.body == b.body)
+            };
+            let on_github = api::load_pending_comments(owner, name, *number, login)?;
+            for c in on_github.iter().filter(|g| comments.iter().any(|c| same(c, g))) {
+                api::delete_pending_comment_api(&c.comment_id)?;
+            }
+            let pending = api::load_pending_comments(owner, name, *number, login)?;
+            Msg::PendingList { pending, status: format!("Removed {} sent comment(s) from the pending review", comments.len()) }
         }
         Job::EditPending { owner, name, number, login, comment_id, body } => {
             api::update_pending_comment_api(comment_id, body)?;
