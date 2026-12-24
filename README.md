@@ -147,7 +147,11 @@ Files pane:
   file, then jump to the next unviewed file. `Z` jumps to the previous one.
 - `Enter` — on a folder row, collapse / expand it
 - `c` — start the comment line picker on the selected block (see below)
-- `a` — ask Claude about the selected stop
+- `a` — ask Claude about the selected stop. The question goes to the manager's
+  chat when a card is open on this checkout, else to a Claude that runs in
+  another window of the TUI's Hyprland group (typed with `wtype`), else to
+  Claude in a new terminal. Send to Claude, in the submit-review modal, picks
+  its Claude the same way.
 - `e` — open the file in the editor at the selected block's line
 - `W` — hide / show the changes that only touch whitespace
 - on a **pending comment** of yours:

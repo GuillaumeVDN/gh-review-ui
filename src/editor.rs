@@ -154,6 +154,10 @@ fn url_encode(s: &str) -> String {
 
 const REVIEW_TITLE: &str = "ghr-review-claude";
 
+const REVIEW_INSTRUCTION: &str = "Lis {file} et traite tous les commentaires de revue qu'il décrit.";
+
+pub const ASK_INSTRUCTION: &str = "Lis {file} et réponds à la question qu'il contient.";
+
 fn has_cmd(cmd: &str) -> bool {
     Command::new("sh")
         .arg("-c")
@@ -173,14 +177,109 @@ fn window_exists(title: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// The worktree to name in a prompt when the chat that gets it is a
-/// manager's, which runs outside the checkout.
-pub fn manager_outside(st: &State) -> Option<String> {
-    [st.active_worktree.as_str(), st.repo_root.as_str()]
+/// The worktree to name in a prompt when the chat that gets it runs outside
+/// the checkout: a manager's chat, or a Claude of our window group started
+/// elsewhere.
+pub fn chat_outside(st: &State) -> Option<String> {
+    let root = review_cwd(st);
+    if let Some(manager) = [st.active_worktree.as_str(), st.repo_root.as_str()]
         .into_iter()
         .find(|root| !root.is_empty() && crate::ipc::manager_listening(root))
-        .filter(|root| crate::ipc::manager_outside(root))
-        .map(str::to_string)
+    {
+        return crate::ipc::manager_outside(manager).then(|| manager.to_string());
+    }
+    let claude = group_claude()?;
+    (!std::path::Path::new(&claude.cwd).starts_with(&root)).then_some(root)
+}
+
+fn review_cwd(st: &State) -> String {
+    if st.active_worktree.is_empty() { st.repo_root.clone() } else { st.active_worktree.clone() }
+}
+
+/// A Claude that runs in another window of our Hyprland group.
+pub struct GroupClaude {
+    address: String,
+    cwd: String,
+}
+
+/// The Claude of our Hyprland group that had the focus last, if there is one.
+///
+/// Each terminal window owns its process tree, so a window holds a Claude when
+/// a `claude` process descends from the window's pid.
+pub fn group_claude() -> Option<GroupClaude> {
+    let own = own_window_address()?;
+    let out = Command::new("hyprctl").args(["clients", "-j"]).output().ok()?;
+    let clients: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    let clients = clients.as_array()?;
+    let me = clients.iter().find(|c| c["address"].as_str() == Some(own.as_str()))?;
+    let group: Vec<&str> = me["grouped"].as_array()?.iter().filter_map(|a| a.as_str()).collect();
+    let claudes = claude_processes();
+    let mut found: Vec<(i64, GroupClaude)> = clients
+        .iter()
+        .filter(|c| c["address"].as_str().is_some_and(|a| a != own && group.contains(&a)))
+        .filter_map(|c| {
+            let window_pid = c["pid"].as_u64()? as u32;
+            let (pid, _) = claudes.iter().find(|(_, ancestors)| ancestors.contains(&window_pid))?;
+            let cwd = std::fs::read_link(format!("/proc/{pid}/cwd")).ok()?.display().to_string();
+            let address = c["address"].as_str()?.to_string();
+            Some((c["focusHistoryID"].as_i64().unwrap_or(i64::MAX), GroupClaude { address, cwd }))
+        })
+        .collect();
+    found.sort_by_key(|(focus, _)| *focus);
+    found.into_iter().next().map(|(_, claude)| claude)
+}
+
+/// Every running `claude` process, with its ancestors' pids.
+fn claude_processes() -> Vec<(u32, Vec<u32>)> {
+    let Ok(entries) = std::fs::read_dir("/proc") else { return Vec::new() };
+    entries
+        .filter_map(|e| e.ok()?.file_name().to_str()?.parse::<u32>().ok())
+        .filter(|pid| {
+            std::fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|c| c.trim() == "claude")
+        })
+        .map(|pid| {
+            let mut ancestors = Vec::new();
+            let mut cur = pid;
+            for _ in 0..12 {
+                match parent_pid(cur) {
+                    Some(p) if p > 1 => {
+                        ancestors.push(p);
+                        cur = p;
+                    }
+                    _ => break,
+                }
+            }
+            (pid, ancestors)
+        })
+        .collect()
+}
+
+/// Type an instruction that points at `prompt` into a Claude of our window
+/// group. Returns whether there was one to type into.
+pub fn send_to_group_claude(prompt: &str, file_name: &str, instruction: &str) -> Result<bool, String> {
+    if !has_cmd("wtype") {
+        return Ok(false);
+    }
+    let Some(claude) = group_claude() else { return Ok(false) };
+    let dir = cache_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let file = dir.join(file_name);
+    std::fs::write(&file, prompt).map_err(|e| e.to_string())?;
+    let text = instruction.replace("{file}", &file.display().to_string());
+    type_into(format!("address:{}", claude.address), text);
+    Ok(true)
+}
+
+/// Focus `selector` and type `text` then Enter into it.
+fn type_into(selector: String, text: String) {
+    // The sleep lets the focus land before the keys go out, and it must not
+    // block the UI thread.
+    std::thread::spawn(move || {
+        hypr_focus(&selector);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        run_quiet(Command::new("wtype").arg("--").arg(&text));
+        run_quiet(Command::new("wtype").args(["-k", "Return"]));
+    });
 }
 
 /// Hand `prompt` to the chat of a dashdoc-manager card open on this checkout.
@@ -203,7 +302,8 @@ pub fn send_to_manager(st: &State, prompt: &str, file_name: &str) -> Result<bool
 /// Hand a whole review (all pending comments) to a local Claude.
 ///
 /// In order: a dashdoc-manager with this card open already has a Claude in its
-/// chat pane, so the prompt goes there; then a review-Claude window of our own,
+/// chat pane, so the prompt goes there; then a Claude in another window of our
+/// Hyprland group; then a review-Claude window of our own,
 /// focused and driven through `wtype`; then a fresh window seeded with the
 /// prompt (worktree PR: grouped beside the TUI; local PR: workspace 4).
 pub fn send_review_to_claude(st: &mut State, prompt: &str) -> Result<&'static str, String> {
@@ -215,21 +315,16 @@ pub fn send_review_to_claude(st: &mut State, prompt: &str) -> Result<&'static st
         return Ok("the manager's chat");
     }
 
+    if send_to_group_claude(prompt, "review-latest.txt", REVIEW_INSTRUCTION)? {
+        return Ok("the Claude of this window group");
+    }
+
     // Reuse a running review window if we can drive the keyboard.
     if window_exists(REVIEW_TITLE) && has_cmd("wtype") {
         let file = dir.join("review-latest.txt");
         std::fs::write(&file, prompt).map_err(|e| e.to_string())?;
-        let fp = file.display().to_string();
-        let instruction =
-            format!("Lis {fp} et traite tous les commentaires de revue qu'il décrit.");
-        // The sleep lets the focus land before the keys go out, and it must
-        // not block the UI thread.
-        std::thread::spawn(move || {
-            hypr_focus(&format!("title:^{REVIEW_TITLE}$"));
-            std::thread::sleep(std::time::Duration::from_millis(200));
-            run_quiet(Command::new("wtype").arg("--").arg(&instruction));
-            run_quiet(Command::new("wtype").args(["-k", "Return"]));
-        });
+        let instruction = REVIEW_INSTRUCTION.replace("{file}", &file.display().to_string());
+        type_into(format!("title:^{REVIEW_TITLE}$"), instruction);
         return Ok("the review's Claude window");
     }
 

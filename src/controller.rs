@@ -783,8 +783,8 @@ pub fn begin_ask(st: &mut State) {
 }
 
 /// Build a prompt from the selected hunk + question and hand it to the
-/// manager's chat when a card is open on this checkout, else to Claude in a new
-/// Ghostty window.
+/// manager's chat when a card is open on this checkout, else to a Claude of our
+/// Hyprland group, else to Claude in a new Ghostty window.
 pub fn confirm_ask(st: &mut State) {
     let Overlay::Ask { ta } = &st.overlay else { return };
     let question = ta.text().trim().to_string();
@@ -812,7 +812,7 @@ pub fn confirm_ask(st: &mut State) {
 
     let subject = review_subject(st);
     let file = path.as_deref().unwrap_or("?");
-    let place = match editor::manager_outside(st) {
+    let place = match editor::chat_outside(st) {
         Some(root) => format!("Son worktree est `{root}` : ouvre ce fichier là pour tout le contexte."),
         None => "Tu tournes dans son worktree, tu peux donc ouvrir ce fichier pour tout le contexte."
             .to_string(),
@@ -833,6 +833,17 @@ pub fn confirm_ask(st: &mut State) {
         Ok(false) => {}
         Err(e) => {
             st.status = format!("Failed to send to the manager: {e}");
+            return;
+        }
+    }
+    match editor::send_to_group_claude(&prompt, "ask-latest.txt", editor::ASK_INSTRUCTION) {
+        Ok(true) => {
+            st.status = "Sent the question to the Claude of this window group.".into();
+            return;
+        }
+        Ok(false) => {}
+        Err(e) => {
+            st.status = format!("Failed to send to Claude: {e}");
             return;
         }
     }
@@ -1583,7 +1594,7 @@ fn review_subject(st: &State) -> String {
 /// Claude to address in the checkout.
 fn build_review_prompt(st: &State, body: &str) -> String {
     let subject = review_subject(st);
-    let place = match editor::manager_outside(st) {
+    let place = match editor::chat_outside(st) {
         Some(root) => format!("Tu tournes hors de son checkout : travaille dans son worktree `{root}`."),
         None => "Tu es dans son checkout.".to_string(),
     };
