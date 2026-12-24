@@ -837,7 +837,7 @@ pub fn confirm_ask(st: &mut State) {
         }
     }
     if editor::send_to_group_claude(&prompt) {
-        st.status = "Sent the question to the Claude of this window group.".into();
+        st.status = "Pasted the question into the Claude of this window group, unsent.".into();
         return;
     }
     let cwd = if st.active_worktree.is_empty() { st.repo_root.clone() } else { st.active_worktree.clone() };

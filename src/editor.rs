@@ -315,12 +315,12 @@ pub fn send_review_to_claude(st: &mut State, prompt: &str) -> Result<&'static st
     }
 
     if send_to_group_claude(prompt) {
-        return Ok("the Claude of this window group");
+        return Ok("the Claude of this window group (pasted, unsent)");
     }
 
     if window_exists(REVIEW_TITLE) && has_cmd("wtype") && has_cmd("wl-copy") {
         paste_into(format!("title:^{REVIEW_TITLE}$"), prompt.to_string());
-        return Ok("the review's Claude window");
+        return Ok("the review's Claude window (pasted, unsent)");
     }
 
     // Otherwise open a fresh window seeded with the whole prompt.
