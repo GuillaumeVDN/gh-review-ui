@@ -22,7 +22,7 @@ pub fn build_tree_from_paths(paths: &[String], collapsed: &HashSet<String>) -> V
 }
 
 /// Python tests are `tests_*.py`, `ecosystem_tests_*.py` or `test_*.py`, front-end tests are `*.test.*`,
-/// `*.spec.*` or live under `__tests__/` and `__snapshots__/`. The `*.perf.yml`
+/// `*.spec.*` or live under `__tests__/`, `__snapshots__/` and `web-e2e/`. The `*.perf.yml`
 /// files are the query-count snapshots of the backend tests.
 pub fn is_test_path(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
@@ -34,7 +34,7 @@ pub fn is_test_path(path: &str) -> bool {
         || name.contains(".test.")
         || name.contains(".spec.")
         || name.ends_with(".perf.yml")
-        || path.split('/').any(|part| part == "__tests__" || part == "__snapshots__")
+        || path.split('/').any(|part| matches!(part, "__tests__" | "__snapshots__" | "web-e2e"))
 }
 
 /// Whether the file needs nothing more in the current view: viewed on the PR,
@@ -440,6 +440,7 @@ mod tests {
             "frontend/src/map.spec.ts",
             "frontend/src/__tests__/helpers.ts",
             "frontend/src/__snapshots__/Map.test.tsx.snap",
+            "frontends/apps/web-e2e/lib/pricing.ts",
             "backend/dashdoc/tms/tests/tests_orders.perf.yml",
             "backend/dashdoc/tms/tests/third_parties/ecosystem_tests_billit_integration.py",
         ] {

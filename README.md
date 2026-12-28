@@ -137,8 +137,8 @@ next / previous file:
   direction, the cursor stays.
 - `U` — unfold all folders
 - `T` — hide / show the test files in both trees: `tests_*.py`, `ecosystem_tests_*.py`, `test_*.py`,
-  `conftest.py`, `*.perf.yml`, `*.test.*`, `*.spec.*`, and the files under `__tests__/` or
-  `__snapshots__/`
+  `conftest.py`, `*.perf.yml`, `*.test.*`, `*.spec.*`, and the files under `__tests__/`,
+  `__snapshots__/` or `web-e2e/`
 
 Files pane:
 - `Space` — toggle viewed on the file. A mark does what `z` does next: it folds
