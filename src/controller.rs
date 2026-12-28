@@ -1,13 +1,14 @@
 //! State transitions and job orchestration (glue between UI and worker).
 
 use std::sync::mpsc::Sender;
+use std::time::{Duration, Instant};
 
 use crate::api;
 use crate::diff::compute_hunks;
 use crate::editor;
 use crate::models::{
-    Category, CommitKind, ConfirmKind, FileEntry, Focus, MechanicalFilter, Overlay, PendingComment, Pr, StageState,
-    State, TreeRow, SUBMIT_CHOICES,
+    Category, CommitKind, ConfirmKind, FileEntry, Focus, MechanicalFilter, Overlay, PendingComment, Pr, QueuedMarks,
+    StageState, State, TreeRow, SUBMIT_CHOICES,
 };
 use crate::navigation::{
     cur_file_path, current_hunk_range, diff_path, first_change_index,
@@ -18,6 +19,10 @@ use crate::tree;
 use crate::worker::{job_tag, Job, Msg};
 
 pub fn submit(st: &mut State, tx: &Sender<Job>, job: Job) {
+    // These jobs read the marks GitHub holds, or make it drop some, so it needs ours first.
+    if matches!(job, Job::LoadActive { .. } | Job::LoadBranchActive { .. } | Job::PushEdits { .. }) {
+        flush_marks(st, tx);
+    }
     st.busy.insert(job_tag(&job).to_string());
     let _ = tx.send(job);
 }
@@ -465,7 +470,7 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
                         created_at: String::new(),
                         updated_at: String::new(),
                     });
-                    pr.node_id = pr_id;
+                    pr.node_id = pr_id.clone();
                     st.active_pr = Some(pr);
                     // Cleared here rather than downstream, so the marks, the
                     // PR list and the pane all read the same thing.
@@ -474,6 +479,12 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
                     // The old map, so a mark on a file only the checkout has
                     // survives a refresh — GitHub cannot hold that one for us.
                     let mut files = files_the_diff_shows(files, &diff, &st.viewed_by_path);
+                    // The load can start before a mark that still waits.
+                    if let Some(queue) = st.viewed_queue.as_ref().filter(|q| q.pr_id == pr_id) {
+                        for f in files.iter_mut() {
+                            f.viewed = *queue.target_by_path.get(&f.path).unwrap_or(&f.viewed);
+                        }
+                    }
                     let unviewed = clear_stale_marks(&mut files, &stale_viewed, &st.marked_here, &st.viewed_by_path);
                     st.viewed_by_path = files.iter().map(|f| (f.path.clone(), f.viewed)).collect();
                     st.pr_files = files.clone();
@@ -587,35 +598,20 @@ pub fn apply_msg(st: &mut State, msg: Msg, tx: &Sender<Job>) {
             let job = load_active_job(st, &pr);
             submit(st, tx, job);
         }
-        Msg::ViewedOk { paths, viewed } => {
-            // Optimistic state already matches; just confirm and clear the record.
-            for f in st.files.iter_mut() {
-                if paths.contains(&f.path) {
-                    f.viewed = viewed;
-                }
-            }
-            for p in &paths {
-                st.viewed_by_path.insert(p.clone(), viewed);
-            }
-            st.viewed_inflight.pop_front();
-            settle_viewed(st);
-            st.status = format!("{} {} file{}", if viewed { "Marked" } else { "Unmarked" }, paths.len(), if paths.len() == 1 { "" } else { "s" });
-        }
         Msg::ViewedBulk { done, viewed, errs } => {
-            for f in st.files.iter_mut() {
-                if done.contains(&f.path) {
-                    f.viewed = viewed;
-                }
-            }
-            for p in &done {
-                st.viewed_by_path.insert(p.clone(), viewed);
-            }
             if let Some((paths, target)) = st.viewed_inflight.pop_front() {
-                let failed: Vec<String> = paths.into_iter().filter(|p| !done.contains(p)).collect();
+                let (done, failed): (Vec<String>, Vec<String>) = paths.into_iter().partition(|p| done.contains(p));
+                settle_marks(st, &done, target);
                 revert_viewed(st, &failed, target);
             }
             settle_viewed(st);
-            st.status = format!("{} {}, {} failed", if viewed { "Marked" } else { "Unmarked" }, done.len(), errs);
+            st.status = format!(
+                "{} {} file{} on GitHub{}",
+                if viewed { "Marked" } else { "Unmarked" },
+                done.len(),
+                if done.len() == 1 { "" } else { "s" },
+                errs.first().map(|e| format!(", {} failed: {e}", errs.len())).unwrap_or_default(),
+            );
         }
         Msg::PrDetails { number, data } => {
             st.pr_details.insert(number, Some(data));
@@ -1716,9 +1712,8 @@ fn apply_mark(st: &mut State, tx: &Sender<Job>) -> Option<bool> {
                 );
                 return Some(new_v);
             }
-            st.viewed_inflight.push_back((vec![path.clone()], new_v));
-            st.status = format!("{} {path}…", if new_v { "Marking" } else { "Unmarking" });
-            submit(st, tx, Job::MarkViewed { pr_id, path, viewed: new_v });
+            st.status = format!("{} {path}", if new_v { "Marked" } else { "Unmarked" });
+            queue_marks(st, tx, pr_id, vec![path], new_v);
             Some(new_v)
         }
         crate::models::TreeRow::Dir { path, .. } => {
@@ -1762,34 +1757,75 @@ fn apply_mark(st: &mut State, tx: &Sender<Job>) -> Option<bool> {
             let (on_pr, local_only): (Vec<String>, Vec<String>) =
                 paths.into_iter().partition(|p| pr_has_path(st, p));
             let note = local_mark_note(local_only.len());
-            let verb = if new_v { "Marking" } else { "Unmarking" };
+            let verb = if new_v { "Marked" } else { "Unmarked" };
             if on_pr.is_empty() {
-                let verb = if new_v { "Marked" } else { "Unmarked" };
                 st.status = format!("{verb} {} files in {path}/{note}", local_only.len());
                 return Some(new_v);
             }
-            st.viewed_inflight.push_back((on_pr.clone(), new_v));
-            st.status = format!("{verb} {} files in {path}/…{note}", on_pr.len());
-            submit(st, tx, Job::MarkViewedBulk { pr_id, paths: on_pr, viewed: new_v });
+            st.status = format!("{verb} {} files in {path}/{note}", on_pr.len());
+            queue_marks(st, tx, pr_id, on_pr, new_v);
             Some(new_v)
         }
     }
 }
 
-/// Undo the optimistic mark on `paths` that the server refused. A mark still
-/// queued for a path is the newer intent, so it keeps its value.
-fn revert_viewed(st: &mut State, paths: &[String], target: bool) {
-    let queued: std::collections::HashSet<&String> = st.viewed_inflight.iter().flat_map(|(p, _)| p).collect();
-    let failed: Vec<String> = paths.iter().filter(|p| !queued.contains(p)).cloned().collect();
-    for f in st.files.iter_mut() {
-        if failed.contains(&f.path) {
-            f.viewed = !target;
+const MARKS_DEBOUNCE: Duration = Duration::from_secs(5);
+
+/// Hold the marks until no mark comes for [`MARKS_DEBOUNCE`]. The last mark on
+/// a path wins.
+fn queue_marks(st: &mut State, tx: &Sender<Job>, pr_id: String, paths: Vec<String>, viewed: bool) {
+    if st.viewed_queue.as_ref().is_some_and(|q| q.pr_id != pr_id) {
+        flush_marks(st, tx);
+    }
+    let due = Instant::now() + MARKS_DEBOUNCE;
+    let queue = st.viewed_queue.get_or_insert_with(|| QueuedMarks { pr_id, target_by_path: Default::default(), due });
+    queue.due = due;
+    queue.target_by_path.extend(paths.into_iter().map(|p| (p, viewed)));
+}
+
+pub fn flush_due_marks(st: &mut State, tx: &Sender<Job>) {
+    if st.viewed_queue.as_ref().is_some_and(|q| q.due <= Instant::now()) {
+        flush_marks(st, tx);
+    }
+}
+
+pub fn flush_marks(st: &mut State, tx: &Sender<Job>) {
+    let Some(QueuedMarks { pr_id, target_by_path, .. }) = st.viewed_queue.take() else { return };
+    for viewed in [true, false] {
+        let paths: Vec<String> =
+            target_by_path.iter().filter(|(_, v)| **v == viewed).map(|(p, _)| p.clone()).collect();
+        if !paths.is_empty() {
+            st.viewed_inflight.push_back((paths.clone(), viewed));
+            submit(st, tx, Job::MarkViewedBulk { pr_id: pr_id.clone(), paths, viewed });
         }
     }
-    for p in failed {
+}
+
+/// Undo the optimistic mark on `paths` that the server refused.
+fn revert_viewed(st: &mut State, paths: &[String], target: bool) {
+    for p in settle_marks(st, paths, !target) {
         remember_mark(st, &p, !target);
-        st.viewed_by_path.insert(p, !target);
     }
+}
+
+/// Show `paths` in the state GitHub answered, and return the paths this
+/// changed. A mark that still waits for a path is the newer intent, so that
+/// path keeps its value.
+fn settle_marks(st: &mut State, paths: &[String], viewed: bool) -> Vec<String> {
+    let waits = |p: &String| {
+        st.viewed_inflight.iter().any(|(paths, _)| paths.contains(p))
+            || st.viewed_queue.as_ref().is_some_and(|q| q.target_by_path.contains_key(p))
+    };
+    let settled: Vec<String> = paths.iter().filter(|p| !waits(p)).cloned().collect();
+    for f in st.files.iter_mut() {
+        if settled.contains(&f.path) {
+            f.viewed = viewed;
+        }
+    }
+    for p in &settled {
+        st.viewed_by_path.insert(p.clone(), viewed);
+    }
+    settled
 }
 
 /// Mark or unmark the changed lines the pane shows, and return the viewed
@@ -2944,9 +2980,10 @@ mod tests {
             .position(|r| matches!(r, TreeRow::File { index: 0, .. }))
             .expect("on_pr.rs is in the tree");
         mark_viewed(&mut st, &tx);
+        flush_marks(&mut st, &tx);
         let jobs: Vec<Job> = rx.try_iter().collect();
         assert!(
-            jobs.iter().any(|j| matches!(j, Job::MarkViewed { path, .. } if path == "on_pr.rs")),
+            jobs.iter().any(|j| matches!(j, Job::MarkViewedBulk { paths, .. } if paths[..] == ["on_pr.rs"])),
             "a file the PR has goes to the API as before"
         );
     }
@@ -2975,6 +3012,7 @@ mod tests {
                 .position(|r| matches!(r, TreeRow::File { index, .. } if *index == i))
                 .unwrap();
             mark_viewed(&mut st, &tx);
+            flush_marks(&mut st, &tx);
         }
         assert_eq!(rx.try_iter().count(), 2);
         assert_eq!(st.viewed_inflight.len(), 2);
@@ -2984,9 +3022,67 @@ mod tests {
         assert!(st.files[1].viewed, "the queued mark stands");
         assert!(st.busy.contains("viewed"));
 
-        apply_msg(&mut st, Msg::ViewedOk { paths: vec!["b.rs".into()], viewed: true }, &tx);
+        apply_msg(&mut st, Msg::ViewedBulk { done: vec!["b.rs".into()], viewed: true, errs: vec![] }, &tx);
         assert!(st.files[1].viewed);
         assert!(!st.busy.contains("viewed"));
+    }
+
+    fn state_with_files(paths: &[&str]) -> State {
+        let mut st = State::default();
+        st.active_pr = Some(pr(7));
+        st.pr_paths = paths.iter().map(|p| p.to_string()).collect();
+        st.files = paths.iter().map(|p| FileEntry { path: p.to_string(), viewed: false }).collect();
+        tree::rebuild(&mut st);
+        st
+    }
+
+    fn toggle(st: &mut State, tx: &Sender<Job>, path: &str) {
+        st.file_idx = file_row(st, path).unwrap();
+        mark_viewed(st, tx);
+    }
+
+    #[test]
+    fn marks_in_a_burst_go_out_in_one_request_after_the_pause() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut st = state_with_files(&["a.rs", "b.rs", "c.rs"]);
+        for path in ["a.rs", "b.rs", "c.rs", "c.rs"] {
+            toggle(&mut st, &tx, path);
+        }
+        flush_due_marks(&mut st, &tx);
+        assert!(rx.try_iter().next().is_none(), "the pause is not over");
+
+        st.viewed_queue.as_mut().unwrap().due = Instant::now();
+        flush_due_marks(&mut st, &tx);
+        let sent: Vec<(Vec<String>, bool)> = rx
+            .try_iter()
+            .map(|j| match j {
+                Job::MarkViewedBulk { paths, viewed, .. } => (paths, viewed),
+                _ => panic!("only marks are sent"),
+            })
+            .collect();
+        assert_eq!(sent, [(vec!["a.rs".into(), "b.rs".into()], true), (vec!["c.rs".into()], false)]);
+    }
+
+    #[test]
+    fn an_answer_does_not_undo_a_newer_mark_that_waits() {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let mut st = state_with_files(&["a.rs"]);
+        toggle(&mut st, &tx, "a.rs");
+        flush_marks(&mut st, &tx);
+        toggle(&mut st, &tx, "a.rs");
+
+        apply_msg(&mut st, Msg::ViewedBulk { done: vec!["a.rs".into()], viewed: true, errs: vec![] }, &tx);
+        assert!(!st.files[0].viewed);
+    }
+
+    #[test]
+    fn a_reload_sends_the_waiting_marks_first() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut st = state_with_files(&["a.rs"]);
+        toggle(&mut st, &tx, "a.rs");
+        reload_active(&mut st, &tx);
+        let jobs: Vec<Job> = rx.try_iter().collect();
+        assert!(matches!(jobs[..], [Job::MarkViewedBulk { .. }, Job::LoadActive { .. }]));
     }
 
     /// A commit made in another window moves HEAD, and the next edits scan

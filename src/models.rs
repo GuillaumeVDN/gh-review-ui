@@ -82,6 +82,15 @@ pub struct FileEntry {
     pub viewed: bool,
 }
 
+/// Viewed marks that wait for a pause in the marking, so that one request
+/// carries them all.
+#[derive(Debug, Clone)]
+pub struct QueuedMarks {
+    pub pr_id: String,
+    pub target_by_path: std::collections::BTreeMap<String, bool>,
+    pub due: std::time::Instant,
+}
+
 /// The kind of local worktree change for a [`EditEntry`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum EditKind {
@@ -431,6 +440,7 @@ pub struct State {
     /// In-flight optimistic viewed changes, oldest first: (paths, target value),
     /// so a failed mark can be reverted. The single worker answers them in order.
     pub viewed_inflight: std::collections::VecDeque<(Vec<String>, bool)>,
+    pub viewed_queue: Option<QueuedMarks>,
     pub collapsed_dirs: HashSet<String>,
     /// Hides the test files from the [3] and [4] trees.
     pub hide_tests: bool,

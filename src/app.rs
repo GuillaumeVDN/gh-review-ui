@@ -49,7 +49,7 @@ fn event_loop(
     let (job_tx, job_rx) = mpsc::channel::<Job>();
     let (msg_tx, msg_rx) = mpsc::channel::<Msg>();
     let paint_tx = msg_tx.clone();
-    thread::spawn(move || worker::worker_loop(job_rx, msg_tx));
+    let worker = thread::spawn(move || worker::worker_loop(job_rx, msg_tx));
 
     // Every parse runs on a thread of its own; drawing only reads what is done.
     let mut st = State {
@@ -112,6 +112,7 @@ fn event_loop(
                 crate::ipc::Request::Quit => st.should_quit = true,
             }
         }
+        controller::flush_due_marks(&mut st, &job_tx);
         controller::try_open_pending_file(&mut st, &job_tx);
         controller::try_open_pending_commit(&mut st, &job_tx);
         controller::try_open_pending_edits(&mut st, &job_tx);
@@ -170,7 +171,14 @@ fn event_loop(
         }
     }
     cleanup_editors(&mut st, graceful);
+    controller::flush_marks(&mut st, &job_tx);
     let _ = job_tx.send(Job::Quit);
+    // The process exit kills the worker, and the marks it still holds with it.
+    if !st.viewed_inflight.is_empty() {
+        st.status = "Sending the viewed marks to GitHub…".into();
+        let _ = terminal.draw(|f| ui::render(f, &mut st));
+        let _ = worker.join();
+    }
     Ok(())
 }
 

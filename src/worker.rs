@@ -28,7 +28,6 @@ pub enum Job {
     OpenBranch { repo_root: String, owner: String, name: String, number: i64, branch: String },
     /// The [`Job::LoadActive`] of a branch: git alone, and comments kept locally.
     LoadBranchActive { wt: String, repo_root: String, owner: String, name: String, number: i64, ignore_ws: bool },
-    MarkViewed { pr_id: String, path: String, viewed: bool },
     MarkViewedBulk { pr_id: String, paths: Vec<String>, viewed: bool },
     LoadPrDetails(i64),
     AddPending { owner: String, name: String, number: i64, login: String, pr_id: String, comment: PendingComment },
@@ -103,8 +102,7 @@ pub enum Msg {
     /// Rows a file view's colors were asked for, as the highlighter finishes them.
     Painted(crate::syntax::Painting),
     PrOpened { number: i64, path: String },
-    ViewedOk { paths: Vec<String>, viewed: bool },
-    ViewedBulk { done: Vec<String>, viewed: bool, errs: usize },
+    ViewedBulk { done: Vec<String>, viewed: bool, errs: Vec<String> },
     PrDetails { number: i64, data: Value },
     PendingList { pending: Vec<PendingComment>, status: String },
     ReviewSubmitted(String),
@@ -134,7 +132,7 @@ pub fn job_tag(job: &Job) -> &'static str {
         Job::LoadCommitDiff { .. } => "commitdiff",
         Job::LoadBlobs { .. } => "blobs",
         Job::OpenPr { .. } | Job::OpenBranch { .. } => "worktree",
-        Job::MarkViewed { .. } | Job::MarkViewedBulk { .. } => "viewed",
+        Job::MarkViewedBulk { .. } => "viewed",
         Job::LoadPrDetails(_) => "details",
         Job::AddPending { .. } | Job::DiscardPending { .. } | Job::EditPending { .. } => "pending",
         Job::DiscardSent { .. } => "pending",
@@ -257,13 +255,9 @@ fn run(job: &Job, tx: &Sender<Msg>) -> anyhow::Result<Msg> {
             let path = api::open_branch_worktree(repo_root, owner, name, branch)?;
             Msg::PrOpened { number: *number, path }
         }
-        Job::MarkViewed { pr_id, path, viewed } => {
-            api::mark_viewed_api(pr_id, path, *viewed)?;
-            Msg::ViewedOk { paths: vec![path.clone()], viewed: *viewed }
-        }
         Job::MarkViewedBulk { pr_id, paths, viewed } => {
             let (done, errs) = api::mark_viewed_bulk_api(pr_id, paths, *viewed);
-            Msg::ViewedBulk { done, viewed: *viewed, errs: errs.len() }
+            Msg::ViewedBulk { done, viewed: *viewed, errs }
         }
         Job::LoadPrDetails(n) => Msg::PrDetails { number: *n, data: api::load_pr_details(*n)? },
         Job::AddPending { owner, name, number, login, pr_id, comment } => {

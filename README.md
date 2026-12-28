@@ -347,6 +347,8 @@ Omarchy/Hyprland + Neovim setup; adjust `open_in_dedicated_editor` in
 ## Notes
 
 - "Viewed" state is stored server-side on GitHub; toggling here syncs to the PR review UI on github.com.
+  The marks go out together 5 seconds after the last one. A reload, a push or a
+  quit sends them at once.
 - A file the PR does not have — one only an unpushed commit or a pending edit
   touches — is marked here only: GitHub refuses a path that is not on the PR
   (`Filepath must be part of pull request`). Pushing re-marks the pushed files
